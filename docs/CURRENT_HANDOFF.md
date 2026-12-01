@@ -70,3 +70,9 @@ android/launcher/build.sh music
 现版 20/30 FPS 的 SurfaceFlinger 中位数为 20.00/30.00 FPS，接收进程中位 PSS 27.27/28.56 MiB。系统内屏模式为 47.12 Hz，60 FPS 两档重复断流，全分辨率档有解码队列积压证据，本机不建议推进正式 60 FPS。AOA EP0 `GET_PROTOCOL` 回包版本 2，USB ADB 保持在线。免 ADB 投屏仍为后续实验。
 
 Phase 1 门禁未满足。窗口触控、真实手指、物理拔插、光学延迟、音画偏移及 Launcher 共存须补验证。旧 Vibe APK 保留，Mac 主机已退出。完整证据、构建产物和现场操作见 [Phase 0 实测结果](acceptance/pro8-cast-next-phase-0-results.md)。
+
+### 2026-12-01 · Cast Phase 0 用户手测回报
+
+实体屏场景再次复现「窗口有画面、触控完全不可用」。窗口等比适配留边是 0.3.0 的当前行为，填充模式对应 R01.05。用户确认整屏真手势与黑边通过、USB 五轮物理拔插通过，画面和触控延迟测试通过、声音同步，逐轮时间和延迟／偏移数值未回传。USB 保持连接时，退出到桌面再手动进 Cast 无法恢复，需要在 Mac 停止并重新开始自动连接。
+
+Launcher 音乐遇短时 Mac 音频能暂停并恢复，另有超过约 30 秒未续播的报告，计时起点和动作待确定。用户要求可单独选择 Mac 或 Pro 8 出声，并报告使用无线麦时 Pro 8 扬声器有回声。继续核查窗口输入命中、主动重进以及音频焦点／监听路径。Phase 1 门禁仍未满足，详见[用户手测复核](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--用户手测复核)。
