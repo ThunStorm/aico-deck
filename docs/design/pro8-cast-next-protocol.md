@@ -1,0 +1,47 @@
+# Aico Deck Cast · 会话与协议设计约束（待冻结）
+
+本文件不是现行协议逐字节规范，也不授权预先改造所有模块；Phase 1 必须从源代码建立双端现行消息表，并选择最小兼容扩展。基线 `3e6612c8e613033fc386cbc2dd25a8fdd8256234`。
+
+## 1. 现有事实
+
+- Android `CastConnection.java`：回环端口 28761，HELLO `VC2:<token>`，单包上限 2 MiB；`TouchControls.java` 维护 IDLE/PENDING/DRAG/WHEEL/CONSUMED；`CastActivity` 在 onPause 调用 stop，受 DUMP 保护的 `.UsbStart` 接收启动凭据。
+- Mac `Transport.swift`：USB transport 识别、回环临时 TCP listener、`adb reverse --no-rebind`、随机 session token、校验本会话映射后再移除；媒体/触控共享已认证会话。`Stream.swift` 20/30 FPS 与 3/6 Mbps、H.264；`main.swift` 管理来源、锁屏退出、捕获停止；现有窗口命中检查防误派。
+- 不能将 VC2 假定为已有新能力。读取双端帧格式、所有消息 ID、方向、大小、超时、字节序、解码与触控字段，列出现有协议实表后再选新版本/能力协商方式；未知版本明确报错，不能把未知字段当旧事件执行。
+
+## 2. 会话模型（拟）
+
+只有显式允许的 USB 设备和可信主机。ADB 既有授权不等于普通第三方应用能调用保护入口；保留 DUMP 权限边界。AOA 独立传输适配层须经过 Phase 7 验证并提供明确主机信任、会话认证、权限提示和回退，不能用同一 token 机制假定 AOA 已安全。
+
+状态 `idle → connecting → authenticated → active(kind) → stopping → idle`；异常 `active → reconnecting → active/idle`。kind 为 `cast/control/terminal/audio`（按阶段增加，不预实现）；cast 唯一前台且只含一个 source。主动退出、退后台、锁屏、Surface 销毁、权限取消立即停止媒体与输入，Mac 主动停止 ScreenCaptureKit/VideoToolbox；异常断开仅在前台并符合意图时有限重连。主动退出保留抑制状态直到明确重新进入、新的符合策略 USB 插入或用户 Mac 主动启动；防止同一次 USB 发现循环反复拉起。
+
+新增 session epoch、source generation、sequence/request ID，防止旧来源、旧连接、异步返回错误控制。Mac 在输入权限丢失、切源、只读、断线、退出、看不到目标窗口时调用 release-all；Android 同步清本地状态。会话凭据随机、内存保存、不落日志/持久化，不通过剪贴板或 UI 显示。只绑定回环；不开放 Wi-Fi/LAN/公网服务；不改动无所有权映射，不自动 `adb kill-server`。
+
+## 3. 拟扩展的逻辑消息（名称为语义，不是已分配 ID）
+
+| 类别 | 请求/事件 | 约束 |
+|---|---|---|
+| 协商 | hello/capabilities/accepted/rejected | 版本与能力交集，失败不执行控制 |
+| 生命周期 | start/stop/stop-ack/ping/pong | 幂等；停止无需依赖对方 ACK 才释放本地资源 |
+| 来源 | list/select/config/status | 仅可选当前服务返回的来源；generation 生效后才允许输入 |
+| 视频 | config/IDR/frame | 保留 codec 依赖；过期帧不能无条件丢后继续错误解码 |
+| 音频 | config/pcm/mute/volume | 统一采集时间基准，过期缓冲有界 |
+| 鼠标 | move_abs/move_rel/button/scroll/release_all | 坐标与来源绑定；仅观看主机侧强制拒绝 |
+| 键盘 | key_down/up/chord/release_all | 标准键枚举映射 Quartz；未知键拒绝 |
+| 文本 | text_commit/clipboard_offer/clipboard_apply | UTF-8，字节上限、origin/revision 去重；默认关闭剪贴板同步建议 |
+| 诊断 | stats/error | 数值聚合，无屏幕、输入文本、凭据 |
+| 控制 | list_actions/invoke/result | 类型化动作与参数白名单；危险系统操作二次确认 |
+| Agent | subscribe/snapshot/update/unsubscribe | 限频、有界、可用性与来源时间 |
+| 终端 | open/stdin/stdout/resize/close | 独立显式会话、普通用户 PTY，不允许普通动作调用 shell |
+| 麦克风/音箱 | 待实验后制定 | 不能在 cast 结束后隐式采集或播放 |
+
+## 4. 传输与资源边界
+
+尽量复用既有二进制封包；仅在证据表明 TCP 队头阻塞无法解决时评估第二个 USB 逻辑连接，不先构建新网络栈。媒体与控制采用不同优先级与有界发送队列。鼠标 move 可合并，但 button up/down、修饰键 release、stop 不可被无声丢弃；控制队列溢出应安全重置或关闭会话。视频积压时选择可恢复的 IDR 路径；音频按时间戳丢弃过期块，防持续排队延迟。长度先校验后分配，检查整数溢出、UTF-8、消息方向、状态、会话、来源、枚举和参数类型；超时有上限。拟初值：单文本/剪贴板 64KiB、单控制消息 16KiB、终端单块 16KiB、诊断每秒 1 次；均由 Phase 1 实测调整，保留现有媒体 2 MiB 上限，不能无论类型都允许 2 MiB 输入。
+
+## 5. 权限与错误
+
+Mac 录屏权限和辅助功能分别检查，未授权只提供说明；仅观看禁输入/剪贴板写入/终端/系统动作，用户可在本地选择恢复。重启关机需明确用户二次确认；不保存密码、不绕开系统授权、不自动提权。控制 API 不提供任意 shell 字符串，终端是分离显式权限和生命周期。Mac 捕获窗口失效、系统锁定或窗口被遮挡，不向其他窗口发送输入。日志默认脱敏（不记录输入、token、剪贴板、终端正文、二维码、账号）；记录时间、阶段、原因码及计数即可。
+
+## 6. 冻结与测试清单
+
+Phase 1 交付实际消息 ID/帧格式、版本策略、状态图、错误码、能力矩阵、最大长度、测试向量、端序与同步策略；同一 commit 同时更新双端。回归现有 VC2 样本，明确旧 0.2.0 与新 0.3.0 包的身份不同、不承诺跨包自动兼容。测试未知消息、错误长度、截断、重复、旧 generation、关闭后的迟到回调、队列饱和、拔插、权限撤销、只读模式、按下后断线。没有实测不得声称协议已冻结。
