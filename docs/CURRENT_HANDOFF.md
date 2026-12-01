@@ -1,0 +1,51 @@
+# 当前交接 · Pro 8 Launcher 与独立音乐
+
+2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
+
+## 可用产物
+
+| 开发签名 APK | 标识 | 字节 | SHA-256 |
+|---|---|---:|---|
+| [Launcher 0.1.9](../android/launcher/build/vibe-console-pro8.apk) | `local.vibeconsole.pro8`，versionCode 10 | 374263 | `06b61976b76ee10c9d9d20881b5e0caea800ac0a2c8e74d6f867fc2a5e631589` |
+| [独立音乐 0.1.1](../android/launcher/build/vibe-music-pro8.apk) | `local.vibeconsole.pro8.music`，versionCode 2 | 345374 | `2f0fab9a8183dd321a4a2058b8040c98921453a5d15b67fe3cfecdb41c36d868` |
+
+合计 719637 字节，约 0.69 MiB。开发主机使用 JDK 17、Android SDK Platform 34、Build Tools 34.0.0，输出目标 minSdk/targetSdk 28。项目根目录运行：
+
+```sh
+android/launcher/build.sh launcher
+android/launcher/build.sh music
+```
+
+脚本支持 `JAVA_HOME`、`ANDROID_SDK_ROOT` 和 `VIBE_SIGNING_KEY`。本地默认开发签名在 build 目录；已有安装需用相同签名升级，保留这份密钥。源码复用在 [MusicPane](../android/launcher/src/local/vibeconsole/pro8/MusicPane.java)，独立入口在 [MusicActivity](../android/launcher/src/local/vibeconsole/pro8/MusicActivity.java)。用户已取消共享会话要求，两个包各自登录，各自保存队列和进度。
+
+## 工作包状态
+
+| 包 | 已有证据 | 仍需处理 |
+|---|---|---|
+| M0 固件与系统入口 | 924 已核对 Mico、设置、文件、安装器、输入设备及全屏回退。系统设置 APK 与两份本地镜像提取结果一致。 | 换机或换固件重新探测。LX04 目前只有设备调研和文件测速。 |
+| M1 桌面 | 真机通过首页、两处固定应用、文件页浅色/首页深色、触屏拖动持久保存、方向键从栏进内容、天气离线缓存、米家返回、来源拒绝、安装取消、坏包拒绝、同签名升级保留快捷位、卸载移除快捷位。 | 指定的纯 arm64 样本拒绝、长列表/长标签和重启后体验可按手测表补验。第三方缓存进程的释放量仍受系统调度影响。 |
+| M2 默认桌面与背键 | 临时启用候选桌面时，注入 Android HOME 可在 Vibe 与 Mico 双向切换。 | 924 的 PMIC 为 internal，内核扫描码 116 映射为 POWER，现有非 root 覆盖路径被拒绝。外接 HOME 键为候选，物理单击、双击、唤醒和拔线重启仍需相应环境。 |
+| M3 音乐 | 嵌入版已验证真实登录与播放、封面切歌、歌词、米家/设置返回、短时焦点恢复及长期焦点让出。独立版在 Launcher 进程停止时单独启动并生成网易云二维码。 | 用户已报告音乐扫码登录通过，并卸载独立包。独立版真实播放、独立通知/返回与断网恢复可按需回归。924 关屏时 Mico 会请求长期焦点，真实熄屏续播在此前测试中失败。 |
+| M4 综合验收 | 两包 APK 与设备安装版本曾逐字节一致。三次空闲退出分别在 20.4、20.3、20.4 秒释放音乐页；回首页 PSS 为 92.2、92.7、93.0 MiB。 | 已登录双包长时使用及缓存增长、原版同账号同曲对照、独立音乐实播交由用户。短时三轮结果只能说明该实验期间的表现。 |
+
+首页「清理后台」曾在约 2.1 秒内释放本应用的空闲音乐页，播放中同一音频流保持活跃。对其他应用发出清理请求与系统实际回收分别观察。StorageStats 样本中 Launcher 代码 1,130,496 字节、数据 21,086,208 字节（含缓存 20,877,312）；独立音乐代码 1,032,192 字节、数据 229,376 字节（含缓存 81,920，未登录样本）。实际占用随账号及播放历史变化，缓存已计入数据。
+
+## 接手顺序
+
+优先取回手测表中的独立音乐结果、关屏时间点和异常步骤，再按复现问题修改。保留 HomeView 播放页的布局及滑动交互，歌单选择页沿用同机评估后选定的轻量样式。M2 与熄屏的后续试验应记录具体固件，不同默认桌面都可能遇到同一 Mico 焦点策略。572/595 仅做过离线镜像检查。LX04 开工时从 API 27、布局和旧 WebView 兼容性开始。安装包归档和第三方来源分别见[固件提取资料](../app/X08a固件包/提取结果)和[依赖声明](../android/launcher/THIRD_PARTY.md)。
+
+## 2026-11-30 · 交付定位与音乐复核
+
+用户反馈网易云扫码登录通过，已自行卸载独立 Vibe 音乐。924 真机回读显示 Launcher `local.vibeconsole.pro8` 在装且为前台，独立包 `local.vibeconsole.pro8.music` 已不在安装列表。Launcher 的「音乐」由同一包内的 MainActivity 直接创建 MusicPane，客户端、资源和播放服务由 Launcher APK 自带，日常使用可直接卸载独立音乐。两包的登录、队列和进度各自保存；需要独立入口时，0.1.1 原 APK 仍可单独安装。扫码记录来自用户，独立包卸载后的完整歌曲播放和 924 熄屏续播保留各自的验收条目。
+
+音乐可作为相对成熟功能交付。桌面、投屏及其他探索中的功能按原型交付，后续根据实测再调 UI/UX 与扩展功能。投屏目标是让 Pro 8 成为 Mac 的屏幕和交互端。Mac 负责运行应用、采集与编码，Pro 8 显示画面、播放声音、回传手势，并可切换全屏或指定应用窗口。交互以安装好的 Mac 应用和 Pro 8 APK 为入口，Mac 应用启动后自动识别已有 USB 调试授权的 Pro 8，不需要录入投屏配对码。设计与后续验收见 [ADB 有线投屏开发方案](plans/pro8-adb-cast.md)。
+
+## 2026-11-30 · Vibe 投屏 0.2.0
+
+交付 [Mac 菜单栏应用 ZIP](../mac/cast/build/vibe-cast-mac.zip) 与 [Pro 8 接收 APK](../android/cast/build/vibe-cast-pro8.apk)。接收包 `local.vibeconsole.pro8.cast`，versionCode 2，已安装到 X08A 924 并回读 SHA-256 一致。日常启动 Mac 应用即可；首次授权后由 USB ADB 自动拉起 Pro 8，无投屏配对码。Pro 8 可操作 Mac 桌面并双向切换整屏与指定窗口，Mac 音频可在 Pro 8 播放。
+
+已验证免码启动、整屏、窗口来回切换、关窗回退及设备 AudioTrack 启动。触控五种手势、黑边和 ADB 重连有同机验证。独立扩展输出、音画偏移、物理拔插及长时稳定的证据和待验项见 [投屏使用与验收](acceptance/pro8-adb-cast.md)。本次按原型交付，后续继续打磨交互、音画和接入 Mac 软件的方式。
+
+## 2026-12-01 · 项目整理
+
+项目名调整为 Aico Deck，本地 Git 分支为 `dev/deck`，远端为 `https://github.com/ThunStorm/aico-deck.git`。既有 Vibe 产品名、Android 包名和签名保持原状以支持覆盖升级。固件、第三方安装包、本机开发签名及构建输出保留在本地，不进入仓库。历史产物链接适用于已有本机产物，干净检出按构建入口生成；升级设备时必须使用原签名。

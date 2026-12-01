@@ -1,0 +1,6 @@
+.DS_Store
+/app/
+/android/*/build/
+/mac/*/build/
+*.keystore
+*.jks

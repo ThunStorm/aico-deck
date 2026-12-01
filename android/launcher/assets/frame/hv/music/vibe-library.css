@@ -1,0 +1,6 @@
+/* Keep the lighter Vibe library surface over the HomeView player. */
+.cloud-music .cm-panel-shade.on { background: #10141b; }
+.cloud-music .cm-library { background: #1b222d; box-shadow: none; }
+.cloud-music .cm-library .cm-track.on,
+.cloud-music .cm-library .cm-list.on,
+.cloud-music .cm-library-nav button.on { color: #8bcbff; }

@@ -1,0 +1,544 @@
+import AppKit
+import ApplicationServices
+import Foundation
+import ScreenCaptureKit
+
+private struct SourceOption {
+    let source: CastSource
+    let title: String
+}
+
+@MainActor
+final class CastApp: NSObject, NSApplicationDelegate {
+    private let bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let menu = NSMenu()
+    private var host: CastHost?
+    private var stream: CastStream?
+    private var captureTask: Task<Void, Never>?
+    private var operation: Task<Void, Never>?
+    private var operationID = UUID()
+    private var extensionTimeout: Task<Void, Never>?
+    private var sourceWatch: Task<Void, Never>?
+    private var current: CastSource?
+    private var choices: [String: CastSource] = [:]
+    private var working = false
+    private var message = "等待 USB 连接"
+    private var low = false
+    private var wantsControl = true
+    private var virtualDisplay: NSObject?
+    private var virtualID: CGDirectDisplayID?
+    private var virtualSize: CGSize?
+    private var qaMode: String?
+    private var testTimer: Timer?
+    private var termSignal: DispatchSourceSignal?
+    #if CAST_QA
+    private var probeWindow: NSWindow?
+    private var probeTarget: NSWindow?
+    #endif
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler { NSApp.terminate(nil) }
+        term.resume()
+        termSignal = term
+        bar.button?.title = "Vibe 投屏"
+        bar.menu = menu
+        menu.autoenablesItems = false
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(self, selector: #selector(stopForLock), name: .init("com.apple.screenIsLocked"), object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(stopForLock), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        rebuild()
+        if CommandLine.arguments.contains("--test-pattern") {
+            qaMode = "pattern"
+            low = CommandLine.arguments.contains("--low")
+            begin(.pattern)
+            return
+        }
+        #if CAST_QA
+        if let test = ["desktop", "window", "extend", "switch"].first(where: { CommandLine.arguments.contains("--test-" + $0) }) {
+            qaMode = test
+            low = CommandLine.arguments.contains("--low")
+            if test == "extend" { chooseExtension() }
+            else { runDesktopProbe(windowOnly: test == "window") }
+            return
+        }
+        #endif
+        if CGPreflightScreenCaptureAccess() {
+            startAutomatic()
+        } else {
+            message = "首次使用需允许屏幕录制"
+            rebuild()
+        }
+    }
+
+    private func rebuild() {
+        menu.removeAllItems()
+        add(message, nil)
+        if let current { add("正在投送 · " + current.description, nil) }
+        menu.addItem(.separator())
+        if host != nil || working { add("停止投屏和自动连接", #selector(stopFromMenu)) }
+        else { add("开始自动连接", #selector(startAutomatic)) }
+        if !working {
+            add("镜像 Mac 显示器…", #selector(chooseDisplay))
+            add("启用独立扩展屏", #selector(chooseExtension))
+            add("选择 Mac 窗口…", #selector(chooseWindow))
+            menu.addItem(.separator())
+            add("触屏控制", #selector(toggleControl)).state = wantsControl ? .on : .off
+            add("低负载画质（20 fps）", #selector(toggleQuality)).state = low ? .on : .off
+        }
+        menu.addItem(.separator())
+        add("退出 Vibe 投屏", #selector(quit))
+    }
+
+    @discardableResult
+    private func add(_ title: String, _ action: Selector?) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.isEnabled = action != nil
+        menu.addItem(item)
+        return item
+    }
+
+    @objc private func toggleQuality() {
+        low.toggle()
+        if let current, host != nil { install(current) }
+        rebuild()
+    }
+
+    @objc private func toggleControl() {
+        wantsControl.toggle()
+        if let current, host != nil {
+            let allowed = canControl(prompt: true)
+            host?.select(current, mode: VideoMode(size: current.size, low: low),
+                         allowControl: allowed, reason: "正在应用触控设置…")
+        }
+        rebuild()
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func chooseDisplay() { chooseSource(window: false) }
+    @objc private func chooseWindow() { chooseSource(window: true) }
+    @objc private func stopFromMenu() { stop("已停止自动连接") }
+    @objc private func stopForLock() {
+        if host != nil || working { stop("Mac 已锁定，请重新开始投屏") }
+    }
+
+    @objc private func displayChanged() {
+        guard host != nil, !working, qaMode == nil else { return }
+        if let virtualID, CGDisplayIsActive(virtualID) != 0, CGDisplayBounds(virtualID).size == virtualSize {
+            host?.releaseInput()
+        } else if case .screen(let screen) = current,
+                  CGDisplayIsActive(screen.displayID) != 0, CGDisplayBounds(screen.displayID).size == screen.frame.size {
+            host?.releaseInput()
+        } else if case .screen = current {
+            install(nil, reason: "显示器已变化，请重新选择来源")
+        }
+    }
+
+    private func canCapture() -> Bool {
+        if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() { return true }
+        alert("请授权屏幕录制", "在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Vibe Cast，再重新打开应用。")
+        return false
+    }
+
+    private func canControl(prompt: Bool) -> Bool {
+        guard wantsControl else { return false }
+        if AXIsProcessTrusted() { return true }
+        guard prompt, qaMode == nil else { return false }
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    @objc private func startAutomatic() {
+        guard canCapture() else { return }
+        runChoice {
+            let content = try await self.shareable()
+            guard let source = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+                    ?? content.displays.first else { throw CastError("没有可用的 Mac 显示器") }
+            self.startOrSwitch(.screen(source))
+        }
+    }
+
+    @objc private func chooseExtension() {
+        guard canCapture() else { return }
+        if let virtualID, CGDisplayIsActive(virtualID) != 0 {
+            runChoice {
+                guard let display = try await self.shareable().displays.first(where: { $0.displayID == virtualID })
+                else { throw CastError("扩展屏不可用") }
+                self.startOrSwitch(.screen(display))
+            }
+            return
+        }
+        let physicalPrimary = CGMainDisplayID()
+        var id: CGDirectDisplayID = 0
+        guard let display = VibeCreateVirtualDisplay("Vibe Pro 8", &id) else {
+            if qaMode != nil { testFailure(CastError("无法创建扩展屏")); return }
+            alert("无法创建扩展屏", "此 macOS 未能创建虚拟显示器，可从菜单继续使用完整桌面镜像。")
+            return
+        }
+        virtualDisplay = display
+        virtualID = id
+        runChoice {
+            var configuredResolution = false
+            for _ in 0..<12 {
+                if !configuredResolution,
+                   let modes = CGDisplayCopyAllDisplayModes(id, nil) as? [CGDisplayMode],
+                   let preferred = modes.first(where: { $0.width == 1280 && $0.height == 800 }) {
+                    configuredResolution = true
+                    if CGDisplayBounds(id).size != CGSize(width: 1280, height: 800) {
+                        _ = CGDisplaySetDisplayMode(id, preferred, nil)
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+                if CGMainDisplayID() == id, CGDisplayIsActive(physicalPrimary) != 0 {
+                    var config: CGDisplayConfigRef?
+                    if CGBeginDisplayConfiguration(&config) == .success, let config {
+                        let width = Int32(CGDisplayBounds(id).width)
+                        let first = CGConfigureDisplayOrigin(config, id, -width, 0)
+                        let second = CGConfigureDisplayOrigin(config, physicalPrimary, 0, 0)
+                        if first == .success && second == .success {
+                            _ = CGCompleteDisplayConfiguration(config, .forSession)
+                            try await Task.sleep(for: .milliseconds(250))
+                        } else { _ = CGCancelDisplayConfiguration(config) }
+                    }
+                }
+                let content = try await self.shareable()
+                try Task.checkCancellation()
+                if let screen = content.displays.first(where: { $0.displayID == id }),
+                   !screen.frame.isEmpty, CGDisplayIsInMirrorSet(id) == 0 {
+                    self.virtualSize = CGDisplayBounds(id).size
+                    #if CAST_QA
+                    if self.qaMode == "extend" {
+                        guard let target = self.nsScreen(id) else { throw CastError("扩展屏未出现在 NSScreen") }
+                        print("TEST_EXTENDED id=\(id) main=\(CGMainDisplayID()) bounds=\(CGDisplayBounds(id))")
+                        self.probeWindow = DesktopProbe.on(target)
+                    }
+                    #endif
+                    self.startOrSwitch(.screen(screen))
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            self.releaseExtension()
+            throw CastError("扩展屏配置未就绪")
+        }
+    }
+
+    private func releaseExtension() {
+        extensionTimeout?.cancel()
+        extensionTimeout = nil
+        virtualID = nil
+        virtualSize = nil
+        virtualDisplay = nil
+    }
+
+    private func nsScreen(_ id: CGDirectDisplayID) -> NSScreen? {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+        }
+    }
+
+    private func shareable() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    }
+
+    private func runChoice(_ act: @escaping () async throws -> Void) {
+        operation?.cancel()
+        working = true
+        rebuild()
+        operation = Task {
+            do { try await act() }
+            catch {
+                if !Task.isCancelled {
+                    if qaMode != nil { testFailure(error); return }
+                    message = error.localizedDescription
+                }
+            }
+            if !Task.isCancelled { working = false; rebuild() }
+        }
+    }
+
+    private func chooseSource(window: Bool) {
+        guard canCapture() else { return }
+        runChoice {
+            let options = try await self.options().filter {
+                if case .window = $0.source { return window }
+                return !window
+            }
+            try Task.checkCancellation()
+            if let index = self.choose(window ? "选择投送窗口" : "选择要镜像的显示器", options.map(\.title)) {
+                self.startOrSwitch(options[index].source)
+            }
+        }
+    }
+
+    private func options() async throws -> [SourceOption] {
+        let content = try await shareable()
+        let screens = content.displays.map { display in
+            let name = nsScreen(display.displayID)?.localizedName ?? "显示器"
+            let prefix = display.displayID == virtualID ? "扩展屏" : "全屏"
+            return SourceOption(source: .screen(display), title: prefix + " · " + name)
+        }
+        let windows = content.windows.filter {
+            #if CAST_QA
+            if let probeTarget, Int($0.windowID) == probeTarget.windowNumber { return true }
+            #endif
+            return $0.windowLayer == 0 && $0.frame.width >= 64 && $0.frame.height >= 64
+                && $0.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier
+        }
+        return screens + windows.prefix(100).map {
+            SourceOption(source: .window($0), title: "窗口 · " +
+                ($0.owningApplication?.applicationName ?? "应用") + " · " + ($0.title ?? "未命名"))
+        }
+    }
+
+    private func sendOptions(to id: UUID) {
+        Task {
+            guard let options = try? await options(), id == operationID else { return }
+            choices = Dictionary(options.map { ($0.source.key, $0.source) }, uniquingKeysWith: { first, _ in first })
+            let rows: [[String: Any]] = options.map {
+                ["id": $0.source.key, "title": String($0.title.prefix(220)), "selected": $0.source.key == current?.key]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: rows) { host?.sendSources(data) }
+        }
+    }
+
+    private func changeFromReceiver(_ key: String, id: UUID) {
+        guard operationID == id else { return }
+        guard let source = choices[key] else { install(current, reason: "该来源已失效"); return }
+        if case .window(let window) = source, canControl(prompt: false),
+           let pid = window.owningApplication?.processID {
+            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        }
+        startOrSwitch(source)
+    }
+
+    private func startOrSwitch(_ source: CastSource) {
+        if host != nil { install(source) }
+        else { begin(source) }
+    }
+
+    private func install(_ source: CastSource?, reason: String = "正在切换 Mac 投屏来源…") {
+        current = source
+        if qaMode != nil {
+            print("TEST_SELECTED " + (source?.key ?? "none"))
+            fflush(stdout)
+        }
+        if let virtualID, source?.displayID != virtualID { releaseExtension() }
+        if let host {
+            host.select(source, mode: VideoMode(size: source?.size ?? .zero, low: low),
+                        allowControl: canControl(prompt: false), reason: reason)
+        }
+        rebuild()
+    }
+
+    private func begin(_ source: CastSource) {
+        guard let adb = ADB.locate() else {
+            stop("找不到 adb")
+            if qaMode != nil { testFailure(CastError("找不到 adb")) }
+            return
+        }
+        working = true
+        message = "正在检查 USB 连接…"
+        rebuild()
+        let id = UUID()
+        operationID = id
+        operation = Task {
+            do {
+                let devices = try await Task.detached { try adb.devices() }.value
+                guard operationID == id else { return }
+                let selected: ADBDevice?
+                if devices.count > 1 {
+                    guard let index = choose("选择 USB 设备", devices.map { $0.model + " · " + $0.serial }) else {
+                        stop("已取消")
+                        return
+                    }
+                    selected = devices[index]
+                } else {
+                    selected = devices.first
+                }
+                current = source
+                let host = CastHost(adb: adb, device: selected, source: source,
+                    mode: VideoMode(size: source.size, low: low),
+                    allowControl: qaMode != "pattern" && canControl(prompt: true),
+                    update: { [weak self] status in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id else { return }
+                            self.message = status
+                            if self.qaMode != nil { print("TEST_STATUS " + status); fflush(stdout) }
+                            self.rebuild()
+                        }
+                    }, failed: { [weak self] error in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id else { return }
+                            if self.qaMode != nil { print("TEST_CAPTURE_ERROR " + error.localizedDescription); fflush(stdout) }
+                            if case .window = self.current { self.install(nil, reason: "窗口已关闭或不可采集，请选择来源") }
+                            else { self.stop(error.localizedDescription) }
+                        }
+                    }, peerChanged: { [weak self] generation, activeSource, mode in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id else { return }
+                            self.peerChanged(generation, source: activeSource, mode: mode, operation: id)
+                        }
+                    }, sourceRequest: { [weak self] in
+                        DispatchQueue.main.async { self?.sendOptions(to: id) }
+                    }, sourceSelected: { [weak self] key in
+                        DispatchQueue.main.async { self?.changeFromReceiver(key, id: id) }
+                    })
+                self.host = host
+                try host.start()
+                working = false
+                message = "Vibe 投屏已就绪，等待 Pro 8"
+                rebuild()
+                if qaMode != nil {
+                    print("TEST_READY")
+                    fflush(stdout)
+                    let duration = ProcessInfo.processInfo.environment["VIBE_CAST_TEST_SECONDS"]
+                        .flatMap(Double.init).map { max(5, min(1900, $0)) } ?? 150
+                    testTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { _ in
+                        DispatchQueue.main.async { NSApp.terminate(nil) }
+                    }
+                }
+            } catch {
+                guard operationID == id else { return }
+                if qaMode != nil { testFailure(error) }
+                else { stop(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func peerChanged(_ generation: UInt64?, source: CastSource?, mode: VideoMode, operation id: UUID) {
+        captureTask?.cancel()
+        stream?.stop()
+        stream = nil
+        sourceWatch?.cancel()
+        extensionTimeout?.cancel()
+        if generation == nil, virtualID != nil {
+            extensionTimeout = Task {
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, operationID == id else { return }
+                releaseExtension()
+                install(nil, reason: "Pro 8 已断开，扩展屏已释放")
+                startAutomatic()
+            }
+        }
+        guard let generation, let source, let host else { return }
+        let capture = CastStream(source: source, mode: mode, host: host, generation: generation)
+        stream = capture
+        captureTask = Task {
+            do { try await capture.start() }
+            catch {
+                guard stream === capture, !Task.isCancelled else { return }
+                if case .window = source { install(nil, reason: "窗口不可采集，请选择来源") }
+                else { stop(error.localizedDescription) }
+            }
+        }
+        if case .window(let window) = source {
+            sourceWatch = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, operationID == id else { return }
+                    let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.windowID) as? [[String: Any]]
+                    if rows?.first?[kCGWindowIsOnscreen as String] as? Bool != true {
+                        install(nil, reason: "窗口已关闭或最小化，请选择来源")
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    #if CAST_QA
+    private func runDesktopProbe(windowOnly: Bool) {
+        runChoice {
+            guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
+                throw CastError("需先授予屏幕录制和辅助功能权限")
+            }
+            let content = try await self.shareable()
+            guard let screen = self.nsScreen(CGMainDisplayID()),
+                  let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
+                throw CastError("无法探测主显示器")
+            }
+            let window = DesktopProbe.on(screen, fullSize: !windowOnly)
+            self.probeWindow = window
+            if self.qaMode == "switch" { self.probeTarget = DesktopProbe.on(screen, fullSize: false) }
+            if !windowOnly { self.begin(.screen(display)); return }
+            for _ in 0..<12 {
+                let refreshed = try await self.shareable()
+                if let target = refreshed.windows.first(where: { $0.windowID == window.windowNumber }) {
+                    self.begin(.window(target))
+                    Task {
+                        try? await Task.sleep(for: .seconds(18))
+                        window.close()
+                        print("TEST_WINDOW_CLOSED")
+                        fflush(stdout)
+                    }
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            throw CastError("无法定位测试窗口")
+        }
+    }
+    #endif
+
+    private func testFailure(_ error: Error) {
+        fputs("TEST_ERROR: " + error.localizedDescription + "\n", stderr)
+        stop(error.localizedDescription)
+        exit(1)
+    }
+
+    private func choose(_ title: String, _ options: [String]) -> Int? {
+        guard !options.isEmpty else { alert(title, "没有可用选项"); return nil }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "开始")
+        alert.addButton(withTitle: "取消")
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 380, height: 28), pullsDown: false)
+        popup.addItems(withTitles: options)
+        alert.accessoryView = popup
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? popup.indexOfSelectedItem : nil
+    }
+
+    private func alert(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func stop(_ next: String) {
+        operationID = UUID()
+        operation?.cancel()
+        operation = nil
+        sourceWatch?.cancel()
+        captureTask?.cancel()
+        captureTask = nil
+        stream?.stop()
+        stream = nil
+        host?.stop()
+        host = nil
+        releaseExtension()
+        current = nil
+        choices = [:]
+        working = false
+        message = next
+        rebuild()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { stop("已退出") }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = CastApp()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    withExtendedLifetime(delegate) { app.run() }
+}

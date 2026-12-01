@@ -1,0 +1,4 @@
+<keyboard-layouts xmlns:android="http://schemas.android.com/apk/res/android">
+    <keyboard-layout android:name="pro8_power" android:label="Vibe Pro 8 电源键"
+        android:keyboardLayout="@raw/pro8_power" />
+</keyboard-layouts>

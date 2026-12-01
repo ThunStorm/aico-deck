@@ -1,0 +1,372 @@
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import Darwin
+import Foundation
+import ScreenCaptureKit
+import VideoToolbox
+
+struct CastError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+enum CastSource {
+    case screen(SCDisplay)
+    case window(SCWindow)
+    case pattern
+
+    var size: CGSize {
+        switch self {
+        case .screen(let display): return display.frame.size
+        case .window(let window): return window.frame.size
+        case .pattern: return CGSize(width: 1280, height: 800)
+        }
+    }
+
+    var key: String {
+        switch self {
+        case .screen(let display): return "d_" + String(display.displayID)
+        case .window(let window): return "w_" + String(window.windowID)
+        case .pattern: return "pattern"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .screen(let display): return "显示器 " + String(display.displayID)
+        case .window(let window):
+            return (window.owningApplication?.applicationName ?? "应用") + " · " + (window.title ?? "窗口")
+        case .pattern: return "测试画面"
+        }
+    }
+
+    var displayID: CGDirectDisplayID? {
+        if case .screen(let display) = self { return display.displayID }
+        return nil
+    }
+}
+
+struct VideoMode {
+    let width: Int
+    let height: Int
+    let fps: Int
+    let bitrate: Int
+
+    init(size: CGSize, low: Bool) {
+        let scale = min((low ? 960.0 : 1280.0) / max(1, size.width),
+                        (low ? 600.0 : 800.0) / max(1, size.height))
+        // Even dimensions are sufficient for 4:2:0. The decoder crops coded padding.
+        width = max(16, Int(size.width * scale + 0.00001) / 2 * 2)
+        height = max(16, Int(size.height * scale + 0.00001) / 2 * 2)
+        fps = low ? 20 : 30
+        bitrate = low ? 3_000_000 : 6_000_000
+    }
+}
+
+final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "vibe.cast.capture")
+    private let source: CastSource
+    private let mode: VideoMode
+    private weak var host: CastHost?
+    private var stream: SCStream?
+    private var timer: DispatchSourceTimer?
+    private var encoder: VTCompressionSession?
+    private var lastImage: CVPixelBuffer?
+    private var lastSubmittedTime = CMTime.invalid
+    private var encodedCount = 0
+    private var lastSound = TimeInterval.zero
+    private var waitingForFrame = false
+    private var forceSync = true
+    private var frameIndex: Int64 = 0
+    private var stopped = false
+    private let generation: UInt64
+
+    init(source: CastSource, mode: VideoMode, host: CastHost, generation: UInt64) {
+        self.source = source
+        self.mode = mode
+        self.host = host
+        self.generation = generation
+    }
+
+    func start() async throws {
+        switch source {
+        case .pattern:
+            queue.async {
+                guard !self.stopped else { return }
+                let timer = DispatchSource.makeTimerSource(queue: self.queue)
+                timer.schedule(deadline: .now(), repeating: 1.0 / Double(self.mode.fps))
+                timer.setEventHandler { [weak self] in self?.drawPattern() }
+                self.timer = timer
+                timer.resume()
+            }
+        case .screen, .window:
+            let filter: SCContentFilter
+            switch source {
+            case .screen(let display):
+                filter = SCContentFilter(display: display, excludingWindows: [])
+            case .window(let window):
+                filter = SCContentFilter(desktopIndependentWindow: window)
+            case .pattern: return
+            }
+            let settings = SCStreamConfiguration()
+            settings.width = mode.width
+            settings.height = mode.height
+            settings.minimumFrameInterval = CMTime(value: 1, timescale: Int32(mode.fps))
+            settings.queueDepth = 3
+            settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            settings.showsCursor = true
+            settings.capturesAudio = true
+            settings.sampleRate = 48_000
+            settings.channelCount = 2
+            settings.excludesCurrentProcessAudio = true
+            let stream = SCStream(filter: filter, configuration: settings, delegate: self)
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+            try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+            self.stream = stream
+            try await stream.startCapture()
+            if Task.isCancelled { stop(); throw CancellationError() }
+            queue.async {
+                guard !self.stopped else { return }
+                let timer = DispatchSource.makeTimerSource(queue: self.queue)
+                timer.schedule(deadline: .now() + .milliseconds(40), repeating: .milliseconds(40))
+                timer.setEventHandler { [weak self] in self?.refreshStaticFrame() }
+                self.timer = timer
+                timer.resume()
+            }
+        }
+    }
+
+    func stop() {
+        let previous = stream
+        stream = nil
+        if let previous { previous.stopCapture { _ in } }
+        queue.async {
+            self.stopped = true
+            self.timer?.cancel()
+            self.timer = nil
+            if let encoder = self.encoder { VTCompressionSessionInvalidate(encoder) }
+            self.encoder = nil
+            self.lastImage = nil
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        queue.async {
+            if !self.stopped { self.host?.captureFailed(error, generation: self.generation) }
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard sample.isValid else { return }
+        if type == .audio { readAudio(sample); return }
+        guard type == .screen else { return }
+        if let status = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+            as? [[SCStreamFrameInfo: Any]])?.first?[.status] as? Int,
+           status != SCFrameStatus.complete.rawValue {
+            if case .window = source, status == SCFrameStatus.blank.rawValue {
+                host?.captureFailed(CastError("所选窗口当前不可采集，请重新选择"), generation: generation)
+            }
+            return
+        }
+        guard let image = sample.imageBuffer else { return }
+        lastImage = image
+        encode(image, at: sample.presentationTimeStamp)
+    }
+
+    private func refreshStaticFrame() {
+        guard let image = lastImage, lastSubmittedTime.isValid else { return }
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        let delta = CMTimeSubtract(now, lastSubmittedTime).seconds
+        let threshold = encodedCount < 8 ? 2.0 / Double(mode.fps) : 0.5
+        if delta > threshold { encode(image, at: now) }
+    }
+
+    private func readAudio(_ sample: CMSampleBuffer) {
+        guard !stopped, let desc = sample.formatDescription,
+              let format = AVAudioFormat(cmAudioFormatDescription: desc) as AVAudioFormat?,
+              format.sampleRate == 48_000, format.channelCount == 2,
+              sample.numSamples > 0, sample.numSamples <= 8192,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sample.numSamples))
+        else { return }
+        buffer.frameLength = AVAudioFrameCount(sample.numSamples)
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0,
+            frameCount: Int32(sample.numSamples), into: buffer.mutableAudioBufferList)
+        guard status == noErr else { return }
+        let stride = format.isInterleaved ? 2 : 1
+        var pcm = [Int16]()
+        pcm.reserveCapacity(sample.numSamples * 2)
+        var audible = false
+        if let channels = buffer.floatChannelData {
+            for i in 0..<sample.numSamples {
+                for channel in 0..<2 {
+                    let sample = format.isInterleaved ? channels[0][i * stride + channel] : channels[channel][i]
+                    let bounded = sample.isFinite ? max(-1, min(sample, 1)) : 0
+                    let value = Int16(bounded * 32767)
+                    audible = audible || abs(Int(value)) > 10
+                    pcm.append(value.littleEndian)
+                }
+            }
+        } else if let channels = buffer.int16ChannelData {
+            for i in 0..<sample.numSamples {
+                for channel in 0..<2 {
+                    let value = format.isInterleaved ? channels[0][i * stride + channel] : channels[channel][i]
+                    audible = audible || abs(Int(value)) > 10
+                    pcm.append(value.littleEndian)
+                }
+            }
+        } else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if audible { lastSound = now }
+        guard now - lastSound < 0.35 else { return }
+        let bytes = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
+        host?.sendAudio(bytes, generation: generation)
+    }
+
+    private func makeEncoder() throws -> VTCompressionSession {
+        var session: VTCompressionSession?
+        let result = VTCompressionSessionCreate(allocator: nil, width: Int32(mode.width),
+            height: Int32(mode.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+            imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil,
+            refcon: nil, compressionSessionOut: &session)
+        guard result == noErr, let session else { throw CastError("H.264 编码器初始化失败（\(result)）") }
+        let options: [(CFString, CFTypeRef)] = [
+            (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
+            (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
+            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: mode.fps)),
+            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: mode.bitrate)),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: mode.fps * 2))
+        ]
+        for (key, value) in options {
+            let status = VTSessionSetProperty(session, key: key, value: value)
+            if status != noErr {
+                VTCompressionSessionInvalidate(session)
+                throw CastError("H.264 设置失败（\(key)，\(status)）")
+            }
+        }
+        let prepared = VTCompressionSessionPrepareToEncodeFrames(session)
+        guard prepared == noErr else {
+            VTCompressionSessionInvalidate(session)
+            throw CastError("H.264 编码准备失败（\(prepared)）")
+        }
+        return session
+    }
+
+    private func encode(_ image: CVPixelBuffer, at time: CMTime) {
+        guard !stopped, !waitingForFrame, let host,
+              host.acceptingVideo(generation: generation) else { return }
+        do {
+            if encoder == nil { encoder = try makeEncoder() }
+        } catch {
+            host.captureFailed(error, generation: generation)
+            return
+        }
+        guard let encoder else { return }
+        let props = forceSync ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let timestamp = !lastSubmittedTime.isValid || time > lastSubmittedTime
+            ? time : CMTimeAdd(lastSubmittedTime, CMTime(value: 1, timescale: 1_000_000))
+        lastSubmittedTime = timestamp
+        encodedCount += 1
+        waitingForFrame = true
+        forceSync = false
+        let result = VTCompressionSessionEncodeFrame(encoder, imageBuffer: image,
+            presentationTimeStamp: timestamp, duration: .invalid, frameProperties: props,
+            infoFlagsOut: nil) { [weak self] status, _, sample in
+                guard let self else { return }
+                self.queue.async {
+                    self.waitingForFrame = false
+                    guard !self.stopped else { return }
+                    guard status == noErr, let sample else { self.forceSync = true; return }
+                    do {
+                        let output = try Self.packet(sample)
+                        self.forceSync = !host.submit(output, generation: self.generation)
+                    } catch {
+                        host.captureFailed(error, generation: self.generation)
+                    }
+                }
+            }
+        if result != noErr {
+            waitingForFrame = false
+            host.captureFailed(CastError("H.264 编码失败（\(result)）"), generation: generation)
+        }
+    }
+
+    struct Encoded {
+        let pts: Int64
+        let config: (Data, Data)?
+        let bytes: Data
+    }
+
+    private static func packet(_ sample: CMSampleBuffer) throws -> Encoded {
+        guard let format = sample.formatDescription, let block = sample.dataBuffer else {
+            throw CastError("编码帧缺少格式或数据")
+        }
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+            as? [[CFString: Any]]
+        let sync = (attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) != true
+        var sps = Data(), pps = Data()
+        var nalHeader: Int32 = 0
+        for index in 0...1 {
+            var pointer: UnsafePointer<UInt8>?
+            var count = 0
+            let result = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: index,
+                parameterSetPointerOut: &pointer, parameterSetSizeOut: &count,
+                parameterSetCountOut: nil, nalUnitHeaderLengthOut: &nalHeader)
+            guard result == noErr, let pointer, count > 0 else {
+                throw CastError("H.264 参数集缺失")
+            }
+            if sync {
+                var nal = Data([0, 0, 0, 1])
+                nal.append(pointer, count: count)
+                if index == 0 { sps = nal } else { pps = nal }
+            }
+        }
+        let length = CMBlockBufferGetDataLength(block)
+        guard length > 0, length < 2 * 1024 * 1024, (1...4).contains(nalHeader) else {
+            throw CastError("H.264 帧长度异常")
+        }
+        var avcc = Data(count: length)
+        let result = avcc.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
+        }
+        guard result == noErr else { throw CastError("无法读取 H.264 数据") }
+        var annexB = Data()
+        var offset = 0
+        while offset + Int(nalHeader) <= length {
+            var count = 0
+            for _ in 0..<nalHeader { count = (count << 8) | Int(avcc[offset]); offset += 1 }
+            guard count > 0, count <= length - offset else { throw CastError("无效 H.264 NAL 单元") }
+            annexB.append(contentsOf: [0, 0, 0, 1])
+            annexB.append(avcc[offset..<(offset + count)])
+            offset += count
+        }
+        guard offset == length else { throw CastError("H.264 帧边界异常") }
+        let pts = CMTimeConvertScale(sample.presentationTimeStamp, timescale: 1_000_000,
+                                     method: .default).value
+        return Encoded(pts: pts, config: sync ? (sps, pps) : nil, bytes: annexB)
+    }
+
+    private func drawPattern() {
+        guard !stopped, host?.acceptingVideo(generation: generation) == true else { return }
+        var image: CVPixelBuffer?
+        CVPixelBufferCreate(nil, mode.width, mode.height, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
+        guard let image else { return }
+        CVPixelBufferLockBaseAddress(image, [])
+        if let base = CVPixelBufferGetBaseAddress(image) {
+            let stride = CVPixelBufferGetBytesPerRow(image)
+            let colors: [UInt32] = [0xffc44f40, 0xffe9a24a, 0xff347f76, 0xff3157af, 0xff422b59]
+            let bar = Int(frameIndex * 11 % Int64(mode.width))
+            for y in 0..<mode.height {
+                let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt32.self)
+                let color = colors[y * colors.count / mode.height]
+                for x in 0..<mode.width { row[x] = abs(x - bar) < 24 ? 0xffffffff : color }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        encode(image, at: CMTime(value: frameIndex, timescale: Int32(mode.fps)))
+        frameIndex += 1
+    }
+}
