@@ -120,7 +120,7 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 
 | 产物 | 大小 / SHA-256 |
 |---|---|
-| [0.3.1 APK](../../android/cast/build/aico-cast-pro8.apk) | 25,003 B · `6b5e0e1ceb0d58d153d141201966c17a837c3c9a310a3298509d13fca562f726` |
+| [0.3.1 安装回拉 APK](../../android/cast/build/phase-0-evidence/blockers/installed-0.3.1-final.apk) | 25,003 B · `6b5e0e1ceb0d58d153d141201966c17a837c3c9a310a3298509d13fca562f726` |
 | [0.3.1 Mac ZIP](../../mac/cast/build/repair/aico-cast-mac.zip) | 140,703 B · `a547e8815a400f365d090f1301d245677f13dc048152b97967e3d7e6d7ef494e` |
 
 构建使用 `android/cast/build.sh` 与 `VIBE_CAST_BUILD_DIR="$PWD/mac/cast/build/repair" mac/cast/build.sh`。双端编译、APK 同签名升级和 Mac 签名、ZIP 检查通过。
@@ -147,3 +147,25 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 追加证据位于本地 `phase-0-evidence/blockers/`，文件为 `window-authorized.txt`、`window-gesture-authorized.txt`、`reentry-authorized.txt` 与 `authorized-audio-release.txt`。临时输入探针已从设备移除。APK 与 Mac ZIP 的哈希及签名复核仍与上节一致。
 
 **Phase 0 核心门禁通过，可启动 Phase 1。** 指定窗口输入、保持 USB 时的主动重进及正常退出均已在修复候选复测通过。长时音频打断属于用户接受的 Launcher 空闲回收行为。画面和触控延迟及音画偏移的原始现场数值仍未归档，独立扩展屏、长稳及无线麦等沿用既定阶段安排。本轮收尾停在 Phase 0。
+
+## 2026-12-01 · 0.3.2 窗口铺满、关窗回退及尺寸同步
+
+本轮在同一 Mac 和 X08A 924 user 真机上完成，USB ADB，标准 30 FPS 档。Mac 应用在授权后重开并回读「可触控」。接收端保留包名 `local.aicodeck.pro8.cast`、min/targetSdk 28、原证书，0.3.2/versionCode 5 覆盖升级并逐字节回拉一致。Mac 包名 `local.aicodeck.mac.cast`、0.3.2/5、arm64、最低 macOS 14，签名与 ZIP 完整性校验通过。
+
+| 产物 | 大小 / SHA-256 |
+|---|---|
+| [0.3.2 APK](../../android/cast/build/aico-cast-pro8.apk) | 25,003 B · `6f6eebfca50bcc874b35fae45e4e89d8af9d8eef924dbc9a3ecafdfc4ec3ee0b` |
+| [0.3.2 Mac ZIP](../../mac/cast/build/window-fix/aico-cast-mac.zip) | 145,238 B · `74a6a1d52d7f53cb6eb5f8b06002d754ec8bc6758b948d1cb7d385b855642734` |
+
+复现构建使用 `android/cast/build.sh` 与 `VIBE_CAST_BUILD_DIR="$PWD/mac/cast/build/window-fix" mac/cast/build.sh`。
+
+| 验收 | 实测结果 |
+|---|---|
+| R01.05 / T08 窗口填充 | 「无线麦」实际窗口约 1278×929 逻辑点。在 Pro 8 上点按切换，填充显示区为 `[0,0][1280,800]`，等比适应显示区为 `[90,0][1190,800]`。另用 360×620 测试窗采样面板截图左右边缘，验证填充有像素、适应为黑边，适应黑边点按未派给 Mac。填充保持比例并居中裁切，窗口工具栏可随时切回适应。 |
+| R04.04 / T16 关窗自动回整屏 | 关闭指定 Cocoa 窗口、保留其应用进程。Pro 8 自动恢复 1280×720 整屏画面，前台 Activity 和 USB 映射保持一致，无须重新选来源。关窗到脚本确认 UI 为 2.78 秒（含自动化回读）。实现优先回最近仍在连接的镜像显示器，其次当前主显示器和可用显示器；本轮在现有单显示器会话验证。 |
+| R01.04 / T08 窗口尺寸变化后的触控 | 同一个 Cocoa 窗口从 360×620 改到 780×400，再改到 320×700。硬解日志确认三次编码尺寸分别为 464×800、1280×656、364×800。三组共 9 个真机注入触点，对照 Cocoa 回执与填充逆变换，任一轴最大误差约 1 个 Mac 逻辑点。目标窗测试时置于前台。 |
+| T00 / T02 手动重进 | 额外做一次 Pro 8 退出后手动打开，USB 映射保持，恢复可触控整屏。 |
+
+轮询确认新窗口尺寸稳定后，Mac 重新配置采集和 AVC 流。窗口尺寸与当前画面不一致时，Mac 释放正在拖拽的输入并屏蔽触控。VC2 的 AVC CONFIG 标志第 1 位标记窗口，窗口触控附随当前首个视频帧的 64 位时间戳，主机据此丢弃上一窗口几何的输入。整屏继续使用 9 字节触控负载。窗口填充和触控需要 0.3.2 双端搭配；旧 Android 端能解码新 Mac 的窗口视频，旧格式窗口触控会被新版 Mac 丢弃。没有新增依赖。
+
+证据位于本地 [窗口专项采样目录](../../android/cast/build/phase-0-evidence/window-fix/)，包含 `geometry-result.txt`、`receiver-geometry.txt`、`wireless-result.txt`、`close-window-only-result.txt` 和 `reentry-smoke.txt`。30 分钟及 2 小时稳定性、多显示器回退和现场光学延迟沿用先前计划。本轮为窗口专项修复，停在 Phase 0。

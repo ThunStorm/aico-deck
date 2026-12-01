@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Darwin
@@ -40,6 +41,24 @@ enum CastSource {
             return (window.owningApplication?.applicationName ?? "应用") + " · " + (window.title ?? "窗口")
         case .pattern: return "测试画面"
         }
+    }
+
+    var isWindow: Bool {
+        if case .window = self { return true }
+        return false
+    }
+
+    static func windowBounds(_ id: CGWindowID) -> CGRect? {
+        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+        guard let row = rows?.first(where: {
+            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id
+        }), (row[kCGWindowIsOnscreen as String] as? Bool) == true,
+              let raw = row[kCGWindowBounds as String] as? [String: Any] else { return nil }
+        return CGRect(dictionaryRepresentation: raw as CFDictionary)
+    }
+
+    static func sameWindowSize(_ a: CGSize, _ b: CGSize) -> Bool {
+        abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
     }
 
     var displayID: CGDirectDisplayID? {
@@ -108,7 +127,8 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var patternBytes = 0
     #endif
     private var stopped = false
-    private let generation: UInt64
+    let generation: UInt64
+    private var windowBlankSince: TimeInterval?
 
     init(source: CastSource, mode: VideoMode, host: CastHost, generation: UInt64) {
         self.source = source
@@ -144,6 +164,11 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             settings.queueDepth = 3
             settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             settings.showsCursor = true
+            if source.isWindow {
+                settings.scalesToFit = true
+                settings.preservesAspectRatio = false // Output aspect is the observed window size, rounded for AVC.
+                settings.ignoreShadowsSingleWindow = true
+            }
             settings.capturesAudio = true
             settings.sampleRate = 48_000
             settings.channelCount = 2
@@ -192,11 +217,17 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         if let status = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
             as? [[SCStreamFrameInfo: Any]])?.first?[.status] as? Int,
            status != SCFrameStatus.complete.rawValue {
-            if case .window = source, status == SCFrameStatus.blank.rawValue {
-                host?.captureFailed(CastError("所选窗口当前不可采集，请重新选择"), generation: generation)
+            if source.isWindow, status == SCFrameStatus.blank.rawValue {
+                let now = ProcessInfo.processInfo.systemUptime
+                if let since = windowBlankSince, now - since >= 1.2 {
+                    host?.captureFailed(CastError("所选窗口当前不可采集"), generation: generation)
+                } else if windowBlankSince == nil {
+                    windowBlankSince = now
+                }
             }
             return
         }
+        windowBlankSince = nil
         guard let image = sample.imageBuffer else { return }
         lastImage = image
         encode(image, at: sample.presentationTimeStamp)

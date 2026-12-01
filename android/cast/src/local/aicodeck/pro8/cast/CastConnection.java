@@ -24,7 +24,7 @@ final class CastConnection {
         void rejected(CastConnection from);
         void authenticated(CastConnection from);
         void sources(CastConnection from, String payload);
-        void video(CastConnection from, int width, int height, boolean control);
+        void video(CastConnection from, int width, int height, boolean control, Long windowFramePts);
     }
 
     private static final String TAG = "AicoCast";
@@ -58,11 +58,13 @@ final class CastConnection {
         worker.interrupt();
     }
 
-    void sendTouch(int action, float x, float y, int dx, int dy) {
-        byte[] message = ByteBuffer.allocate(10).put((byte) TOUCH).put((byte) action)
+    void sendTouch(int action, float x, float y, int dx, int dy, Long windowFramePts) {
+        ByteBuffer message = ByteBuffer.allocate(windowFramePts == null ? 10 : 18)
+            .put((byte) TOUCH).put((byte) action)
             .putShort((short) Math.round(x * 65535)).putShort((short) Math.round(y * 65535))
-            .putShort((short) dx).putShort((short) dy).array();
-        send(message);
+            .putShort((short) dx).putShort((short) dy);
+        if (windowFramePts != null) message.putLong(windowFramePts);
+        send(message.array());
     }
 
     void requestSources() { send(new byte[] {SOURCES}); }
@@ -225,13 +227,15 @@ final class CastConnection {
         final Socket peer;
         final MediaFormat format;
         final int width, height;
-        final boolean control;
+        final boolean control, window;
 
         Decoder(Socket peer, ByteBuffer config) throws IOException {
             this.peer = peer;
             width = config.getShort() & 65535;
             height = config.getShort() & 65535;
-            control = config.get() != 0;
+            int flags = config.get() & 255;
+            control = (flags & 1) != 0;
+            window = (flags & 2) != 0;
             int spsBytes = config.getShort() & 65535;
             if (width < 16 || width > 1280 || height < 16 || height > 800 ||
                 spsBytes <= 0 || spsBytes >= config.remaining()) throw new IOException("invalid AVC config");
@@ -266,6 +270,7 @@ final class CastConnection {
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                 Frame frame = null;
                 boolean synced = false;
+                Long windowFramePts = null;
                 while (!peer.isClosed() && !closed && !Thread.currentThread().isInterrupted()) {
                     if (frame == null) frame = frames.poll(6, TimeUnit.MILLISECONDS);
                     if (frame != null && (synced || frame.sync)) {
@@ -276,6 +281,7 @@ final class CastConnection {
                                 throw new IOException("AVC input too large");
                             }
                             data.put(frame.bytes);
+                            if (!synced && window) windowFramePts = frame.pts;
                             codec.queueInputBuffer(input, 0, frame.bytes.length, frame.pts,
                                 frame.sync ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                             synced = true;
@@ -291,7 +297,7 @@ final class CastConnection {
                         if (++shown == 1) {
                             ready = true;
                             Log.i(TAG, "首帧 " + (SystemClock.elapsedRealtime() - started) + " ms");
-                            listener.video(CastConnection.this, width, height, control);
+                            listener.video(CastConnection.this, width, height, control, windowFramePts);
                         }
                     }
                     long now = SystemClock.elapsedRealtime();

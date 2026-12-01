@@ -58,7 +58,7 @@ android/launcher/build.sh music
 |---|---|
 | [Aico Deck 桌面](../android/launcher/build/aico-deck-pro8.apk) | `local.aicodeck.pro8`，0.2.0，versionCode 11 |
 | [Aico 音乐](../android/launcher/build/aico-music-pro8.apk) | `local.aicodeck.pro8.music`，0.2.0，versionCode 3 |
-| [Aico Deck 投屏](../android/cast/build/aico-cast-pro8.apk) | `local.aicodeck.pro8.cast`，0.3.0，versionCode 3 |
+| [Aico Deck 投屏 0.3.0 回拉 APK](../android/cast/build/phase-0-evidence/installed.apk) | `local.aicodeck.pro8.cast`，0.3.0，versionCode 3 |
 | [Mac 投屏应用](../mac/cast/build/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.3.0 |
 
 四个构建入口已在改名后的目录运行成功，三个 APK 的包名和版本已回读，Mac 应用签名与 ZIP 已校验。Mac 端需要重新获得录屏和辅助功能授权。新版接收端与新版 Mac 端配套。独立音乐仍为可选交付，桌面和投屏仍处于原型阶段。
@@ -86,3 +86,7 @@ Launcher 原本正在播放的音乐会因短时 Mac 出声暂停，Mac 停声�
 ### 2026-12-01 · Cast 0.3.1 授权后真机复测通过
 
 对 `4575bb2` 构建的同一套 0.3.1/4 复测。指定窗口的单击、双击、右键、拖拽、双指滚动均收到 Cocoa 回执；覆盖拦截、移开恢复和关窗切回通过。USB 保持连接下，4 轮常规重进和 1 轮冷起恢复可触控画面。活跃试音时退出，回读确认双端媒体资源释放，手动重开恢复整屏。以上为真机输入注入及状态回读。Phase 0 核心门禁通过，可启动 Phase 1，尚未进入。后续项目与数值缺口见[授权后真机复测](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--031-授权后真机复测)。
+
+### 2026-12-01 · Cast 0.3.2 窗口专项修复
+
+双端 0.3.2/5 已构建，接收端在 X08A 924 同签名升级并回拉一致。「无线麦」实际窗口的填充显示区为 1280×800，可点「适应」查看完整窗口。关闭指定窗口后，现有 USB 会话自动恢复整屏。测试窗先后采用 360×620、780×400、320×700，9 个注入触点与 Mac 回执最大坐标误差约 1 个逻辑点。补验了只关窗口且应用保持运行、再回 Pro 8 手动重进。0.3.2 窗口触控需双端配套，未启动下一阶段。[实测及产物](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--032-窗口铺满关窗回退及尺寸同步)

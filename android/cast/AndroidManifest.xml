@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.aicodeck.pro8.cast" android:versionCode="4" android:versionName="0.3.1">
+    package="local.aicodeck.pro8.cast" android:versionCode="5" android:versionName="0.3.2">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Aico Deck 投屏" android:allowBackup="false"

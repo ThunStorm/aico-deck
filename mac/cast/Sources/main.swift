@@ -19,6 +19,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var operationID = UUID()
     private var extensionTimeout: Task<Void, Never>?
     private var sourceWatch: Task<Void, Never>?
+    private var windowFallback: Task<Void, Never>?
+    private var lastMirrorDisplayID: CGDirectDisplayID?
     private var current: CastSource?
     private var choices: [String: CastSource] = [:]
     private var working = false
@@ -336,7 +338,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
     }
 
     private func install(_ source: CastSource?, reason: String = "正在切换 Mac 投屏来源…") {
+        sourceWatch?.cancel()
+        windowFallback?.cancel()
         current = source
+        if let displayID = source?.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
         if qaMode != nil {
             print("TEST_SELECTED " + (source?.key ?? "none"))
             fflush(stdout)
@@ -375,6 +380,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                     selected = devices.first
                 }
                 current = source
+                if let displayID = source.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
                 let defaultMode = VideoMode(size: source.size, low: low)
                 #if CAST_QA
                 let mode = testProfile ?? defaultMode
@@ -394,11 +400,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
                             if self.qaMode != nil { print("TEST_STATUS " + status); fflush(stdout) }
                             self.rebuild()
                         }
-                    }, failed: { [weak self] error in
+                    }, failed: { [weak self] error, generation in
                         DispatchQueue.main.async {
                             guard let self, self.operationID == id else { return }
+                            if let generation, self.stream?.generation != generation || self.current == nil { return }
                             if self.qaMode != nil { print("TEST_CAPTURE_ERROR " + error.localizedDescription); fflush(stdout) }
-                            if case .window = self.current { self.install(nil, reason: "窗口已关闭或不可采集，请选择来源") }
+                            if self.current?.isWindow == true { self.returnToMirror() }
                             else { self.stop(error.localizedDescription) }
                         }
                     }, peerChanged: { [weak self] generation, activeSource, mode in
@@ -455,21 +462,55 @@ final class CastApp: NSObject, NSApplicationDelegate {
             do { try await capture.start() }
             catch {
                 guard stream === capture, !Task.isCancelled else { return }
-                if case .window = source { install(nil, reason: "窗口不可采集，请选择来源") }
+                if source.isWindow { returnToMirror() }
                 else { stop(error.localizedDescription) }
             }
         }
         if case .window(let window) = source {
-            sourceWatch = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled, operationID == id else { return }
-                    let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.windowID) as? [[String: Any]]
-                    if rows?.first?[kCGWindowIsOnscreen as String] as? Bool != true {
-                        install(nil, reason: "窗口已关闭或最小化，请选择来源")
-                        return
-                    }
-                }
+            sourceWatch = Task { await watchWindow(window, capture: capture) }
+        }
+    }
+
+    private func watchWindow(_ window: SCWindow, capture: CastStream) async {
+        var pendingSize: CGSize?
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, stream === capture else { return }
+            guard let bounds = CastSource.windowBounds(window.windowID) else {
+                returnToMirror()
+                return
+            }
+            if CastSource.sameWindowSize(bounds.size, window.frame.size) {
+                pendingSize = nil
+                continue
+            }
+            guard pendingSize == bounds.size else {
+                pendingSize = bounds.size
+                continue
+            }
+            let refreshed = try? await shareable().windows.first(where: { $0.windowID == window.windowID })
+            guard !Task.isCancelled, stream === capture else { return }
+            guard let refreshed, let latest = CastSource.windowBounds(window.windowID),
+                  CastSource.sameWindowSize(refreshed.frame.size, latest.size),
+                  !CastSource.sameWindowSize(refreshed.frame.size, window.frame.size) else { continue }
+            install(.window(refreshed), reason: "正在同步窗口尺寸…")
+            return
+        }
+    }
+
+    private func returnToMirror() {
+        guard current?.isWindow == true else { return }
+        let id = operationID
+        install(nil, reason: "窗口不可用，正在返回整屏…")
+        windowFallback = Task {
+            let displays = (try? await shareable().displays) ?? []
+            guard !Task.isCancelled, operationID == id, current == nil else { return }
+            let available = displays.filter { $0.displayID != virtualID && CGDisplayIsActive($0.displayID) != 0 }
+            if let display = available.first(where: { $0.displayID == lastMirrorDisplayID })
+                ?? available.first(where: { $0.displayID == CGMainDisplayID() }) ?? available.first {
+                install(.screen(display), reason: "窗口不可用，已返回整屏")
+            } else {
+                install(nil, reason: "窗口不可用，暂无可用显示器")
             }
         }
     }
@@ -540,6 +581,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         operation?.cancel()
         operation = nil
         sourceWatch?.cancel()
+        windowFallback?.cancel()
+        windowFallback = nil
         captureTask?.cancel()
         captureTask = nil
         stream?.stop()

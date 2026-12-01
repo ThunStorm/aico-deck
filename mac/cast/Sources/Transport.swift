@@ -103,19 +103,20 @@ final class CastHost: @unchecked Sendable {
     private var authenticated = false
     private var failures = 0
     private var sentConfig = false
+    private var windowInputPTS: Data?
     private var pending = 0
     private var generation: UInt64 = 0
     private var readyToStream = false
     private var mouse: MouseControl?
     private var lastStatus = ""
     private let update: (String) -> Void
-    private let failed: (Error) -> Void
+    private let failed: (Error, UInt64?) -> Void
     private let peerChanged: (UInt64?, CastSource?, VideoMode) -> Void
     private let sourceRequest: () -> Void
     private let sourceSelected: (String) -> Void
 
     init(adb: ADB, device: ADBDevice?, source: CastSource, mode: VideoMode, allowControl: Bool,
-         update: @escaping (String) -> Void, failed: @escaping (Error) -> Void,
+         update: @escaping (String) -> Void, failed: @escaping (Error, UInt64?) -> Void,
          peerChanged: @escaping (UInt64?, CastSource?, VideoMode) -> Void,
          sourceRequest: @escaping () -> Void, sourceSelected: @escaping (String) -> Void) {
         self.adb = adb
@@ -291,7 +292,7 @@ final class CastHost: @unchecked Sendable {
                 return
             }
             guard (!self.authenticated && ((type == 1 && size == 36) || (type == 12 && size == 32))) ||
-                  (self.authenticated && type == 7 && size == 9) ||
+                  (self.authenticated && type == 7 && (size == 9 || size == 17)) ||
                   (self.authenticated && type == 9 && (1...72).contains(size)) else {
                 self.disconnected(candidate)
                 return
@@ -335,7 +336,13 @@ final class CastHost: @unchecked Sendable {
                 } else if type == 9, let key = String(data: body, encoding: .utf8) {
                     self.sourceSelected(key)
                 } else if type == 7, self.sentConfig {
-                    self.mouse?.receive(body)
+                    if let windowPTS = self.windowInputPTS {
+                        if body.count == 17, body.suffix(8) == windowPTS {
+                            self.mouse?.receive(Data(body.prefix(9)))
+                        }
+                    } else if body.count == 9 {
+                        self.mouse?.receive(body)
+                    }
                 }
                 self.receive(candidate)
             }
@@ -355,6 +362,7 @@ final class CastHost: @unchecked Sendable {
         authenticated = false
         readyToStream = false
         sentConfig = false
+        windowInputPTS = nil
         pending = 0
         candidate.stateUpdateHandler = nil
         candidate.cancel()
@@ -379,7 +387,9 @@ final class CastHost: @unchecked Sendable {
             if !sentConfig {
                 guard let (sps, pps) = frame.config else { return false }
                 var config = be(UInt16(mode.width)) + be(UInt16(mode.height))
-                config.append(mouse == nil ? 0 : 1)
+                let isWindow = source?.isWindow == true
+                config.append((mouse == nil ? 0 : 1) | (isWindow ? 2 : 0))
+                windowInputPTS = isWindow ? be(frame.pts) : nil
                 config += be(UInt16(sps.count)) + sps + pps
                 send(packet(4, config), to: client)
                 sentConfig = true
@@ -429,6 +439,7 @@ final class CastHost: @unchecked Sendable {
             self.generation &+= 1
             self.readyToStream = false
             self.sentConfig = false
+            self.windowInputPTS = nil
             self.send(self.packet(11, Data(reason.utf8.prefix(512))), to: client)
             self.peerChanged(self.generation, source, mode)
             self.status(source == nil ? reason : (self.mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
@@ -448,10 +459,10 @@ final class CastHost: @unchecked Sendable {
     func captureFailed(_ error: Error, generation: UInt64? = nil) {
         if let generation {
             queue.async {
-                if self.authenticated, self.generation == generation { self.failed(error) }
+                if self.authenticated, self.generation == generation { self.failed(error, generation) }
             }
         } else {
-            failed(error)
+            failed(error, nil)
         }
     }
 }
@@ -529,12 +540,9 @@ private final class MouseControl {
         case .screen(let display):
             return CGDisplayIsActive(display.displayID) == 0 ? nil : CGDisplayBounds(display.displayID)
         case .window(let window):
-            let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.windowID) as? [[String: Any]]
-            guard let match = entries?.first(where: {
-                ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.windowID
-            }), (match[kCGWindowIsOnscreen as String] as? Bool) == true,
-                  let raw = match[kCGWindowBounds as String] as? [String: Any] else { return nil }
-            return CGRect(dictionaryRepresentation: raw as CFDictionary)
+            guard let bounds = CastSource.windowBounds(window.windowID),
+                  CastSource.sameWindowSize(bounds.size, window.frame.size) else { return nil }
+            return bounds
         case .pattern:
             return nil
         }

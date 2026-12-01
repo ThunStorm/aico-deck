@@ -30,7 +30,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
-    private Button source;
+    private Button source, windowFit;
     private TextView watchOnly;
     private CastConnection session;
     private TouchControls touch;
@@ -46,6 +46,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     };
     private boolean active;
     private int width, height;
+    private Long windowFramePts;
+    private boolean fillWindow = true;
     private AlertDialog sourcesDialog;
 
     @Override public void onCreate(Bundle state) {
@@ -57,7 +59,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         video.getHolder().addCallback(this);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         touch = new TouchControls(video, (action, x, y, dx, dy) -> {
-            if (session != null) session.sendTouch(action, x, y, dx, dy);
+            if (session != null) session.sendTouch(action, x, y, dx, dy, windowFramePts);
         });
         video.setOnTouchListener(touch);
 
@@ -99,6 +101,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             if (session == null) return;
             touch.reset(true);
             session.requestSources();
+        });
+        windowFit = new Button(this);
+        windowFit.setText("适应");
+        windowFit.setVisibility(View.GONE);
+        tools.addView(windowFit, new LinearLayout.LayoutParams(dp(75), -1));
+        windowFit.setOnClickListener(view -> {
+            fillWindow = !fillWindow;
+            windowFit.setText(fillWindow ? "适应" : "填充");
+            fitVideo();
         });
         root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
         setContentView(root);
@@ -167,6 +178,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             sourcesDialog = null;
         }
         source.setVisibility(View.GONE);
+        windowFit.setVisibility(View.GONE);
         touch.reset(false);
         CastConnection old = session;
         session = null;
@@ -177,6 +189,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void showWaiting(String message) {
         touch.setEnabled(false);
+        windowFit.setVisibility(View.GONE);
         panel.setVisibility(View.VISIBLE);
         status.setText(message);
         watchOnly.setVisibility(View.GONE);
@@ -204,12 +217,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         double scale = Math.min((double) root.getWidth() / width, (double) root.getHeight() / height);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
         int w = (int) (width * scale), h = (int) (height * scale);
+        w = Math.max(1, w);
+        h = Math.max(1, h);
+        float zoom = windowFramePts != null && fillWindow
+            ? Math.max((float) root.getWidth() / w, (float) root.getHeight() / h) : 1f;
+        if (params.width == w && params.height == h && video.getScaleX() == zoom) return;
+        touch.reset(true);
         if (params.width != w || params.height != h) {
-            touch.reset(true);
             params.width = w;
             params.height = h;
             video.setLayoutParams(params);
         }
+        // View dispatch inverts the same transform for MotionEvent local coordinates.
+        video.setScaleX(zoom);
+        video.setScaleY(zoom);
     }
 
     private int dp(float value) {
@@ -270,12 +291,14 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 runOnUiThread(() -> showSources(from, list));
             }
 
-            @Override public void video(CastConnection from, int w, int h, boolean control) {
+            @Override public void video(CastConnection from, int w, int h, boolean control, Long framePts) {
                 runOnUiThread(() -> {
                     if (session != from) return;
                     width = w;
                     height = h;
+                    windowFramePts = framePts;
                     fitVideo();
+                    windowFit.setVisibility(framePts != null ? View.VISIBLE : View.GONE);
                     touch.setEnabled(control);
                     video.setContentDescription(control ? "Mac 画面，可触控" : "Mac 画面，仅观看");
                     panel.setVisibility(View.GONE);
