@@ -2,6 +2,12 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-02 · Aico Deck Cast Phase 1 候选
+
+获批后 Phase 0 已集成到本地 `dev/deck` 的 `414c06d`，Phase 1 在独立分支 `codex/cast-phase-1` 和 `aico-deck-cast-p1` 开发。候选提交 `3effdef` 的双端 0.3.3/6 实现新版协商、前台停止、有限重连、过期输入丢弃和有界本地诊断。X08A 924 已同签名升级并回拉一致，Mac 在原固定路径运行候选。合成源三轮两版均为 30.00 FPS，真机 30 轮重进无持续资源增长；退出综合回读有 11 轮超过 3 秒，待拆分计时。
+
+macOS 已确认旧录屏授权的签名要求与 0.3.3 不匹配，真实桌面、窗口、系统音频和相关输入释放仍待 Mac 手动授权；USB 五轮物理拔插及逐轮首帧时间待验。候选暂不集成，Phase 2 等待核心回归、T02–T06/T30/T31 和双端协议冻结通过。构建签名、包体、回退副本和详细验收见 [Phase 1 实施与验收](acceptance/pro8-cast-next-phase-1-results.md)。
+
 ## 2026-11-30 历史产物
 
 | 开发签名 APK | 标识 | 字节 | SHA-256 |
