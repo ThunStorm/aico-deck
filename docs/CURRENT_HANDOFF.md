@@ -90,3 +90,9 @@ Launcher 原本正在播放的音乐会因短时 Mac 出声暂停，Mac 停声�
 ### 2026-12-01 · Cast 0.3.2 窗口专项修复
 
 双端 0.3.2/5 已构建，接收端在 X08A 924 同签名升级并回拉一致。「无线麦」实际窗口的填充显示区为 1280×800，可点「适应」查看完整窗口。关闭指定窗口后，现有 USB 会话自动恢复整屏。测试窗先后采用 360×620、780×400、320×700，9 个注入触点与 Mac 回执最大坐标误差约 1 个逻辑点。补验了只关窗口且应用保持运行、再回 Pro 8 手动重进。0.3.2 窗口触控需双端配套，未启动下一阶段。[实测及产物](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--032-窗口铺满关窗回退及尺寸同步)
+
+### 2026-12-02 · Mac 更新授权与无线麦回声核查
+
+后续 Mac 更新沿用一个固定运行路径，构建 ZIP 和 QA 样本可单独归档。本机 0.3.2 目前从 `mac/cast/build/window-fix/Aico Deck Cast.app` 运行。0.3.1/0.3.2 均为 ad hoc 签名，实测新版不满足旧版的代码签名要求。查得本机钥匙串无有效代码签名身份；隔离自签试验也未取得有效身份。配置有效的 Apple Development 或 Developer ID Application 签名后，可沿用 `VIBE_MAC_SIGN_IDENTITY`，将日常运行路径一次迁移至 `~/Applications/Aico Deck Cast.app`，在该路径首次授予权限。后续确认新包满足旧包的签名要求，再原位更新，并以连续两版的录屏、系统音频和触控实测确认授权继承。[Apple 签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+
+Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--用户手测复核)，归入 Phase 4 的输出策略和音画方向。[正式验收矩阵 T19](acceptance/pro8-cast-next-acceptance.md) 目前包含音量、输出策略、音画偏移和焦点回归，回声尚无独立的通过条件。问题来源仍待区分，包括 Mac 监听混入系统音频和扬声器返入无线麦；当前接收 APK 无麦克风采集权限。
