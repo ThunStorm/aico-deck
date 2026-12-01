@@ -45,3 +45,46 @@ Mac 录屏权限和辅助功能分别检查，未授权只提供说明；仅观�
 ## 6. 冻结与测试清单
 
 Phase 1 交付实际消息 ID/帧格式、版本策略、状态图、错误码、能力矩阵、最大长度、测试向量、端序与同步策略；同一 commit 同时更新双端。回归现有 VC2 样本，明确旧 0.2.0 与新 0.3.0 包的身份不同、不承诺跨包自动兼容。测试未知消息、错误长度、截断、重复、旧 generation、关闭后的迟到回调、队列饱和、拔插、权限撤销、只读模式、按下后断线。没有实测不得声称协议已冻结。
+
+## 7. Phase 1 双端候选契约
+
+继续使用 VC2 的 `u8 type | u32 BE payload_size` 帧头及 USB 回环。所有多字节字段为大端。版本 `1` 的能力掩码 `0x000f` 顺次表示显式停止、会话和来源代次、单调控制序号及聚合诊断。四位均为本版必需；不支持的版本或必需能力缺失时拒绝，端点不降级到旧输入格式。0.3.2 和 Phase 1 候选应成对使用。旧 36 字节 HELLO 收到旧格式空 REJECT，新端连旧主机时由接收端显示配套版本提示。
+
+| ID | 方向 | 负载 |
+|---|---|---|
+| 1 HELLO | Pro 8 → Mac | 40 B，`VC2:`、32 位十六进制一次性凭据、`u16 version`、`u16 capabilities` |
+| 2 OK | Mac → Pro 8 | 20 B，`u16 version`、`u16 capabilities`、`u64 epoch`、`u64 generation` |
+| 3 REJECT | Mac → Pro 8 | 1 B，1 凭据无效或过期、2 版本或能力不兼容；旧 HELLO 为空 |
+| 4 CONFIG | Mac → Pro 8 | 19–4104 B，`u64 generation` 后接既有 AVC CONFIG，flags bit 0 可触控、bit 1 窗口 |
+| 5 FRAME、10 AUDIO | Mac → Pro 8 | 沿用 0.3.2，分别为 10 B–2 MiB、4–32768 B（4 B 对齐） |
+| 6 HEARTBEAT | 双向 | Mac 发 0 B ping，Pro 8 回 8 B 当前 `u64 epoch`，Mac 逾 6 秒未收到有效回应则关闭 |
+| 7 TOUCH | Pro 8 → Mac | 33 B，控制头后接 9 B 既有触控。新 generation 同时覆盖窗口几何和整屏来源 |
+| 8 SOURCES | 双向 | 请求为 24 B 控制头，响应 `u64 generation` + 最多 96 KiB UTF-8 JSON |
+| 9 SELECT | Pro 8 → Mac | 25–96 B，控制头 + 1–72 B UTF-8 来源 ID |
+| 11 RESET | Mac → Pro 8 | 8–520 B，新 `u64 generation` + 最多 512 B UTF-8 状态，释放旧输入/音视频 |
+| 12 REOPEN | Pro 8 → Mac | 沿用 0.3.2 的 32 字节请求 ID，仅认证前；凭据经受 DUMP 保护的 USB ADB 回授 |
+| 13 STOP | Pro 8 → Mac | 9 B，`u64 epoch` + `u8 reason`，1 返回/退出或退后台、2 灭屏、3 Surface 销毁；Mac 收到立即释放，EOF 仍走同一释放路径 |
+| 14 STATS | Pro 8 → Mac | 24 B，`u64 generation`、`u32 interval_ms`、`u32 received`、`u32 decoded`、`u32 submitted`。提交 Surface 独立于实际面板呈现 |
+
+控制头为 `u64 epoch | u64 generation | u64 sequence`。单次连接从序号 1 开始，严格递增，旧来源和重复序号不执行。新来源发 RESET 再发 CONFIG，首帧就绪后才开放该代触控。凭据在认证成功后消费，异常恢复由当前前台重新请求凭据。停止优先于排队输入，短超时后关闭底层连接，双方释放不依赖 ACK。Mac 主动停止或锁屏关闭会话及本机映射。候选协议待双端回归和现场实测确认。
+
+```mermaid
+stateDiagram-v2
+    [*] --> 等待USB
+    等待USB --> 协商中: 首次USB接入或前台显式重进
+    协商中 --> 前台投屏: 凭据及必需能力通过
+    协商中 --> 停止: 版本不兼容或重试耗尽
+    前台投屏 --> 前台投屏: RESET后收到同代CONFIG和首帧
+    前台投屏 --> 停止: 退出、退后台、锁屏或Surface销毁
+    前台投屏 --> 协商中: 前台异常断开且可重试
+    停止 --> 协商中: 用户重进或新USB接入
+```
+
+以下十六进制测试向量只用示例 epoch `1`、generation `2`，实际 epoch 由 Mac 生成。旧接收端 HELLO 对应的 REJECT 为 `03 00000000`。
+
+| 测试向量 | 十六进制帧 |
+|---|---|
+| OK | `02 00000014 0001 000f 0000000000000001 0000000000000002` |
+| 新版不兼容 REJECT | `03 00000001 02` |
+| SOURCES 请求，序号 1 | `08 00000018 0000000000000001 0000000000000002 0000000000000001` |
+| 前台退出 STOP | `0d 00000009 0000000000000001 01` |

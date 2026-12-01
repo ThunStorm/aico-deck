@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Exercise the production Mac transport and encoder with an isolated fake ADB."""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+FIXTURE = r'''
+import Foundation
+
+let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+let diagnostics = CastDiagnostics()
+for index in 0..<300 { diagnostics.record("fixture_seed", ["index": index]) }
+let mode = VideoMode(size: CGSize(width: 1280, height: 800), low: false)
+var host: CastHost!
+var stream: CastStream?
+host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), device: nil,
+    source: .pattern, mode: mode, allowControl: false, update: { _ in }, failed: { _, _ in },
+    peerChanged: { generation, source, mode in
+        DispatchQueue.main.async {
+            stream?.stop()
+            stream = nil
+            guard let generation, let source else { return }
+            let next = CastStream(source: source, mode: mode, host: host, generation: generation)
+            stream = next
+            Task { try await next.start() }
+        }
+    }, diagnostics: diagnostics, sourceRequest: { generation in
+        DispatchQueue.main.async { host.sendSources(Data("[]".utf8), generation: generation) }
+    }, sourceSelected: { _, _ in
+        DispatchQueue.main.async { host.select(.pattern, mode: mode, allowControl: false, reason: "switch") }
+    })
+try host.start()
+Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+    try? diagnostics.export(to: directory.appendingPathComponent("diagnostics.json"))
+}
+RunLoop.main.run()
+'''
+
+
+def fake_adb(root, args):
+    if args == ["devices", "-l"]:
+        for device in (root / "devices").read_text().split():
+            serial, transport = device.split(":")
+            print(f"{serial} device usb:fixture model:X08A device:mi_x08a transport_id:{transport}")
+        return
+    cmd = args[2:]
+    mapping = root / "mapping"
+    if cmd == ["reverse", "--list"]:
+        if mapping.exists():
+            print(f"fixture tcp:28761 {mapping.read_text()}")
+    elif cmd[:2] == ["reverse", "--no-rebind"]:
+        if mapping.exists():
+            return 1
+        mapping.write_text(cmd[-1])
+    elif cmd[:2] == ["reverse", "--remove"]:
+        mapping.unlink(missing_ok=True)
+    elif cmd[:3] in (["shell", "am", "start"], ["shell", "am", "broadcast"]):
+        token = cmd[cmd.index("token") + 1]
+        kind = "start" if cmd[2] == "start" else "grant"
+        with (root / kind).open("a") as output:
+            output.write(token + "\n")
+    else:
+        return 1
+
+
+def poll(read, timeout=4):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = read()
+            if result:
+                return result
+        except FileNotFoundError:
+            pass
+        time.sleep(0.025)
+    raise AssertionError("Timed out waiting for fixture state")
+
+
+def write(peer, kind, body=b""):
+    peer.sendall(struct.pack(">BI", kind, len(body)) + body)
+
+
+def read(peer):
+    def read_bytes(size):
+        result = bytearray()
+        while len(result) < size:
+            block = peer.recv(size - len(result))
+            if not block:
+                raise EOFError()
+            result.extend(block)
+        return bytes(result)
+
+    kind, length = struct.unpack(">BI", read_bytes(5))
+    assert length <= 2 * 1024 * 1024
+    return kind, read_bytes(length)
+
+
+def wait_frame(peer, epoch, wanted):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        kind, body = read(peer)
+        if kind == wanted:
+            return body
+        if kind == 6:
+            write(peer, 6, struct.pack(">Q", epoch))
+    raise AssertionError(f"Frame {wanted} did not arrive")
+
+
+def hello(peer, token, extension=b"\x00\x01\x00\x0f"):
+    write(peer, 1, b"VC2:" + token.encode("ascii") + extension)
+
+
+def control(epoch, generation, sequence):
+    return struct.pack(">QQQ", epoch, generation, sequence)
+
+
+def run(root):
+    sources = Path(__file__).resolve().parents[1] / "Sources"
+    (root / "main.swift").write_text(FIXTURE)
+    fake = root / "adb"
+    fake.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
+                    f"{shlex.quote(__file__)} fake {shlex.quote(str(root))} \"$@\"\n")
+    fake.chmod(0o700)
+    (root / "devices").write_text("fixture:1 extra:2")
+    subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(root / "main.swift"),
+                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift"]],
+                    "-o", str(root / "host")], check=True)
+    host = subprocess.Popen([str(root / "host"), str(root)])
+    try:
+        time.sleep(1.6)
+        assert not (root / "start").exists(), "ambiguous USB devices must not auto-start"
+        (root / "mapping").write_text("tcp:9")
+        (root / "devices").write_text("fixture:1")
+        time.sleep(1.6)
+        assert (root / "mapping").read_text() == "tcp:9" and not (root / "start").exists()
+        (root / "mapping").unlink()
+        token = poll(lambda: (root / "start").read_text().splitlines()[-1])
+
+        def connect():
+            port = int((root / "mapping").read_text().split(":")[1])
+            return socket.create_connection(("127.0.0.1", port), timeout=4)
+
+        def reopen():
+            grants = root / "grant"
+            previous = grants.read_text().splitlines()[-1] if grants.exists() else None
+            with connect() as peer:
+                write(peer, 12, os.urandom(16).hex().encode("ascii"))
+                assert peer.recv(1) == b""
+            return poll(lambda: (next_token := grants.read_text().splitlines()[-1]) != previous and next_token)
+
+        for ext, response in [(b"", b""), (b"\x00\x02\x00\x0f", b"\x02"),
+                              (b"\x00\x01\x00\x07", b"\x02")]:
+            with connect() as peer:
+                hello(peer, token, ext)
+                assert read(peer) == (3, response)
+        with connect() as peer:
+            hello(peer, "0" * 32)
+            assert read(peer) == (3, b"\x01")
+        with connect() as peer:
+            peer.sendall(struct.pack(">BI", 1, 40) + b"VC2:")
+            assert peer.recv(1) == b"", "partial hello should time out"
+        with connect() as peer:
+            peer.sendall(struct.pack(">BI", 1, 0xffffffff))
+            assert peer.recv(1) == b"", "oversized length reached payload parser"
+
+        # Refresh the one-use launch grant after the intentionally slow frame checks.
+        token = reopen()
+        epochs = set()
+        timings = []
+        stops = []
+        for index in range(30):
+            with connect() as peer:
+                started = time.monotonic()
+                hello(peer, token)
+                kind, body = read(peer)
+                assert kind == 2
+                version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+                assert (version, capabilities) == (1, 15) and epoch not in epochs
+                epochs.add(epoch)
+                config = wait_frame(peer, epoch, 4)
+                assert struct.unpack(">Q", config[:8])[0] == generation and config[12] & 1 == 0
+                assert wait_frame(peer, epoch, 5)[8] == 1
+                timings.append(time.monotonic() - started)
+                if index == 0:
+                    write(peer, 8, control(epoch, generation, 1))
+                    assert wait_frame(peer, epoch, 8) == struct.pack(">Q", generation) + b"[]"
+                    write(peer, 9, control(epoch, generation, 2) + b"pattern")
+                    reset = wait_frame(peer, epoch, 11)
+                    current = struct.unpack(">Q", reset[:8])[0]
+                    assert current > generation
+                    write(peer, 9, control(epoch, generation, 3) + b"pattern")
+                    write(peer, 9, control(epoch, current, 2) + b"pattern")
+                    write(peer, 9, control(epoch ^ 1, current, 3) + b"pattern")
+                    write(peer, 8, control(epoch, current, 3))
+                    assert wait_frame(peer, epoch, 8) == struct.pack(">Q", current) + b"[]"
+                    write(peer, 14, struct.pack(">QIIII", current, 10_000, 300, 299, 299))
+                stopping = time.monotonic()
+                write(peer, 13, struct.pack(">QB", epoch, 1))
+                while peer.recv(65536):
+                    pass
+                stops.append(time.monotonic() - stopping)
+            if index == 0:
+                with connect() as peer:
+                    hello(peer, token)
+                    assert read(peer) == (3, b"\x01"), "consumed grant was reused"
+            if index < 29:
+                time.sleep(1.22)
+                token = reopen()
+
+        assert len((root / "start").read_text().splitlines()) == 1
+        assert (root / "mapping").read_text() != "tcp:9"
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token)
+            assert read(peer)[0] == 2
+            peer.sendall(struct.pack(">BI", 7, 33) + b"partial")
+            peer.settimeout(2)
+            deadline = time.monotonic() + 7.5
+            while time.monotonic() < deadline and peer.recv(65536):
+                pass
+            assert time.monotonic() < deadline, "authenticated truncated frame must not hold a session"
+        events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
+                      and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
+        assert sum(event["kind"] == "receiver_stop" for event in events) == 30
+        assert len(events) == 256 and any(row["kind"] == "receiver_sample" for row in events)
+        seeds = [row["values"]["index"] for row in events if row["kind"] == "fixture_seed"]
+        assert seeds == list(range(seeds[0], 300)) and seeds[0] > 44
+        exported = json.dumps(events)
+        assert all(value not in exported for value in (root / "grant").read_text().splitlines())
+        print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
+        print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop and diagnostics checks")
+    finally:
+        host.terminate()
+        host.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "fake":
+        sys.exit(fake_adb(Path(sys.argv[2]), sys.argv[3:]))
+    with tempfile.TemporaryDirectory(prefix="aico-cast-session-") as temporary:
+        run(Path(temporary))

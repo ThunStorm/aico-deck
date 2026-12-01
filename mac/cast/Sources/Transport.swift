@@ -44,10 +44,7 @@ struct ADB {
         process.waitUntilExit()
         watchdog.cancel()
         let value = String(decoding: data, as: UTF8.self)
-        guard process.terminationStatus == 0 else {
-            throw CastError(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "ADB 命令超时或退出" : value.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        guard process.terminationStatus == 0 else { throw CastError("ADB 命令超时或退出") }
         return value
     }
 
@@ -82,15 +79,21 @@ private func be<T: FixedWidthInteger>(_ number: T) -> Data {
     return withUnsafeBytes(of: &value) { Data($0) }
 }
 
+private func readWord(_ data: Data, _ offset: Int, count: Int = 8) -> UInt64 {
+    data.dropFirst(offset).prefix(count).reduce(0) { ($0 << 8) | UInt64($1) }
+}
+
 final class CastHost: @unchecked Sendable {
+    private static let version: UInt16 = 1
+    private static let capabilities: UInt16 = 0x000f
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
     private let adb: ADB
     private var selectedSerial: String?
     private var source: CastSource?
     private var mode: VideoMode
-    private var allowControl: Bool
     private var token = ""
+    private var tokenDeadline: TimeInterval = 0
     private var launchedDevice: ADBDevice?
     private var nextLaunch: TimeInterval = 0
     private var nextGrant: TimeInterval = 0
@@ -103,32 +106,40 @@ final class CastHost: @unchecked Sendable {
     private var authenticated = false
     private var failures = 0
     private var sentConfig = false
-    private var windowInputPTS: Data?
     private var pending = 0
     private var generation: UInt64 = 0
+    private var epoch: UInt64 = 0
+    private var lastSequence: UInt64 = 0
+    private var requestedSources: UInt64?
+    private var selectingSource = false
+    private var statsAt: TimeInterval = 0
+    private var lastPong: TimeInterval = 0
+    private var permissionsLost = false
     private var readyToStream = false
     private var mouse: MouseControl?
     private var lastStatus = ""
     private let update: (String) -> Void
     private let failed: (Error, UInt64?) -> Void
     private let peerChanged: (UInt64?, CastSource?, VideoMode) -> Void
-    private let sourceRequest: () -> Void
-    private let sourceSelected: (String) -> Void
+    private let sourceRequest: (UInt64) -> Void
+    private let sourceSelected: (String, UInt64) -> Void
+    let diagnostics: CastDiagnostics
 
     init(adb: ADB, device: ADBDevice?, source: CastSource, mode: VideoMode, allowControl: Bool,
          update: @escaping (String) -> Void, failed: @escaping (Error, UInt64?) -> Void,
          peerChanged: @escaping (UInt64?, CastSource?, VideoMode) -> Void,
-         sourceRequest: @escaping () -> Void, sourceSelected: @escaping (String) -> Void) {
+         diagnostics: CastDiagnostics, sourceRequest: @escaping (UInt64) -> Void,
+         sourceSelected: @escaping (String, UInt64) -> Void) {
         self.adb = adb
         selectedSerial = device?.serial
         self.source = source
         self.mode = mode
-        self.allowControl = allowControl
         self.update = update
         self.failed = failed
         self.peerChanged = peerChanged
         self.sourceRequest = sourceRequest
         self.sourceSelected = sourceSelected
+        self.diagnostics = diagnostics
         if allowControl { mouse = MouseControl(source: source) }
     }
 
@@ -170,14 +181,15 @@ final class CastHost: @unchecked Sendable {
             let device = selectedSerial.flatMap { serial in devices.first { $0.serial == serial } }
                 ?? (selectedSerial == nil && devices.count == 1 ? devices.first : nil)
             guard let device else {
+                if ownedDevice != nil { detachUSB() }
                 if selectedSerial == nil && devices.count > 1 {
                     report("连接了多个 Pro 8，请在 Mac 停止后选择设备")
                 } else {
                     report("等待 Pro 8 通过 USB 接入")
                 }
-                launchedDevice = nil
                 return
             }
+            if let ownedDevice, ownedDevice != device { detachUSB() }
             selectedSerial = device.serial
             let existing = try adb.mappedTarget(device)
             if existing != nil && (existing != target || ownedDevice?.serial != device.serial) {
@@ -186,7 +198,6 @@ final class CastHost: @unchecked Sendable {
             }
             if existing == nil {
                 _ = try adb.reverse(device, ["--no-rebind", devicePort, target])
-                launchedDevice = nil
             }
             ownedDevice = device
             guard launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch,
@@ -196,7 +207,7 @@ final class CastHost: @unchecked Sendable {
                 "local.aicodeck.pro8.cast/.UsbStart", "--es", "token", token])
             guard !result.localizedCaseInsensitiveContains("error"),
                   !result.localizedCaseInsensitiveContains("exception") else {
-                report("Pro 8 需安装 Aico Deck 投屏 0.3 或更新版本")
+                report("Pro 8 需安装配套版本的 Aico Deck 投屏")
                 return
             }
             launchedDevice = device
@@ -207,10 +218,20 @@ final class CastHost: @unchecked Sendable {
         }
     }
 
+    private func detachUSB() {
+        ownedDevice = nil
+        launchedDevice = nil
+        queue.sync {
+            token = ""
+            if let client { disconnected(client) }
+        }
+    }
+
     private func issueToken() -> String? {
         queue.sync {
-            guard listener != nil, client == nil else { return nil }
+            guard listener != nil, client == nil, !permissionsLost else { return nil }
             token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            tokenDeadline = ProcessInfo.processInfo.systemUptime + 12
             return token
         }
     }
@@ -263,7 +284,7 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func accept(_ candidate: NWConnection) {
-        guard client == nil, failures < 20 else { candidate.cancel(); return }
+        guard listener != nil, client == nil, failures < 20, !permissionsLost else { candidate.cancel(); return }
         client = candidate
         candidate.stateUpdateHandler = { [weak self, weak candidate] state in
             guard let self, let candidate else { return }
@@ -286,14 +307,8 @@ final class CastHost: @unchecked Sendable {
             guard let self, let candidate, self.client === candidate else { return }
             guard let header, header.count == 5 else { self.disconnected(candidate); return }
             let type = header[0], size = header.dropFirst().reduce(0) { ($0 << 8) | Int($1) }
-            if self.authenticated, type == 8, size == 0 {
-                self.sourceRequest()
-                self.receive(candidate)
-                return
-            }
-            guard (!self.authenticated && ((type == 1 && size == 36) || (type == 12 && size == 32))) ||
-                  (self.authenticated && type == 7 && (size == 9 || size == 17)) ||
-                  (self.authenticated && type == 9 && (1...72).contains(size)) else {
+            guard self.accepts(type, size: size) else {
+                self.diagnostics.record("frame_length_or_direction")
                 self.disconnected(candidate)
                 return
             }
@@ -309,49 +324,147 @@ final class CastHost: @unchecked Sendable {
                     return
                 }
                 if type == 1 {
-                    guard !self.token.isEmpty, body == Data(("VC2:" + self.token).utf8) else {
-                        self.failures += 1
-                        candidate.send(content: self.packet(3), completion: .contentProcessed { _ in
-                            self.disconnected(candidate)
-                        })
-                        if self.failures >= 20 { self.status("连接凭据无效次数过多，请停止后重新开始") }
+                    let hello = readWord(body, 36, count: 2)
+                    let capabilities = readWord(body, 38, count: 2)
+                    guard hello == Self.version, capabilities & UInt64(Self.capabilities) == Self.capabilities else {
+                        self.reject(candidate, reason: 2, legacy: size == 36)
                         return
                     }
-                    self.authenticated = true
-                    self.generation &+= 1
-                    self.peerChanged(self.generation, self.source, self.mode)
-                    self.send(self.packet(2), to: candidate)
-                    self.status(self.mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
-                    let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                    timer.schedule(deadline: .now() + 1, repeating: 1)
-                    timer.setEventHandler { [weak self, weak candidate] in
-                        guard let self, let candidate, self.client === candidate else { return }
-                        if self.pending < 3 { self.send(self.packet(6), to: candidate) }
-                        if self.mouse != nil, !AXIsProcessTrusted() {
-                            self.captureFailed(CastError("辅助功能权限已撤销，请重新开始"))
-                        }
+                    guard !self.token.isEmpty, ProcessInfo.processInfo.systemUptime < self.tokenDeadline,
+                          body.prefix(36) == Data(("VC2:" + self.token).utf8) else {
+                        self.failures += 1
+                        self.reject(candidate, reason: 1, legacy: false)
+                        return
                     }
-                    self.heartbeat = timer
-                    timer.resume()
-                } else if type == 9, let key = String(data: body, encoding: .utf8) {
-                    self.sourceSelected(key)
-                } else if type == 7, self.sentConfig {
-                    if let windowPTS = self.windowInputPTS {
-                        if body.count == 17, body.suffix(8) == windowPTS {
-                            self.mouse?.receive(Data(body.prefix(9)))
-                        }
-                    } else if body.count == 9 {
-                        self.mouse?.receive(body)
-                    }
+                    self.activate(candidate)
+                } else if type == 6, readWord(body, 0) == self.epoch {
+                    self.lastPong = ProcessInfo.processInfo.systemUptime
+                } else if type == 13, readWord(body, 0) == self.epoch, (1...3).contains(body[8]) {
+                    self.diagnostics.record("receiver_stop", ["reason": Int(body[8])])
+                    self.disconnected(candidate)
+                    return
+                } else if type == 14 {
+                    self.receiveStats(body)
+                } else if type == 7 || type == 8 || type == 9 {
+                    self.receiveControl(type, body: body)
+                } else {
+                    self.disconnected(candidate)
+                    return
                 }
                 self.receive(candidate)
             }
         }
     }
 
+    private func accepts(_ type: UInt8, size: Int) -> Bool {
+        if !authenticated { return (type == 1 && (size == 36 || size == 40)) || (type == 12 && size == 32) }
+        switch type {
+        case 6: return size == 8
+        case 7: return size == 33
+        case 8, 14: return size == 24
+        case 9: return (25...96).contains(size)
+        case 13: return size == 9
+        default: return false
+        }
+    }
+
+    private func reject(_ candidate: NWConnection, reason: UInt8, legacy: Bool) {
+        diagnostics.record("hello_rejected", ["reason": Int(reason)])
+        candidate.send(content: packet(3, legacy ? Data() : Data([reason])), completion: .contentProcessed { _ in
+            self.disconnected(candidate)
+            if self.failures >= 20 { self.status("连接凭据无效次数过多，请停止后重新开始") }
+        })
+    }
+
+    private func activate(_ candidate: NWConnection) {
+        token = ""
+        failures = 0
+        authenticated = true
+        epoch = UInt64.random(in: 1...UInt64.max)
+        generation += 1
+        statsAt = 0
+        lastPong = ProcessInfo.processInfo.systemUptime
+        lastSequence = 0
+        _ = diagnostics.takeTransportSample()
+        diagnostics.record("connected")
+        _ = send(packet(2, be(Self.version) + be(Self.capabilities) + be(epoch) + be(generation)), to: candidate)
+        peerChanged(generation, source, mode)
+        status(mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self, weak candidate] in
+            guard let self, let candidate, self.client === candidate else { return }
+            if ProcessInfo.processInfo.systemUptime - self.lastPong >= 6 {
+                self.diagnostics.record("receiver_timeout")
+                self.disconnected(candidate)
+                return
+            }
+            if (self.source?.requiresScreenPermission == true && !CGPreflightScreenCaptureAccess()) ||
+                (self.mouse != nil && !AXIsProcessTrusted()) {
+                self.permissionsLost = true
+                self.diagnostics.record("permission_revoked")
+                self.disconnected(candidate)
+                self.status("Mac 授权已撤销，请检查系统设置并重新开始")
+                return
+            }
+            if self.pending < 3 { _ = self.send(self.packet(6), to: candidate) }
+        }
+        heartbeat = timer
+        timer.resume()
+    }
+
+    private func receiveControl(_ type: UInt8, body: Data) {
+        let sequence = readWord(body, 16)
+        guard readWord(body, 0) == epoch, readWord(body, 8) == generation,
+              sequence > lastSequence else {
+            diagnostics.countDiscardedControl()
+            return
+        }
+        lastSequence = sequence
+        let data = Data(body.dropFirst(24))
+        switch type {
+        case 7:
+            guard sentConfig, !selectingSource, (1...7).contains(data[0]) else { return }
+            mouse?.receive(data)
+        case 8:
+            guard requestedSources == nil, !selectingSource else { return }
+            requestedSources = generation
+            sourceRequest(generation)
+        case 9:
+            guard !selectingSource, let key = String(data: data, encoding: .utf8) else { return }
+            selectingSource = true
+            mouse?.release()
+            sourceSelected(key, generation)
+        default: break
+        }
+    }
+
+    private func receiveStats(_ data: Data) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval = readWord(data, 8, count: 4)
+        guard readWord(data, 0) == generation, now - statsAt >= 8,
+              (8_000...60_000).contains(interval) else { return }
+        statsAt = now
+        diagnostics.record("receiver_sample", ["interval_ms": Int(interval),
+            "received": Int(readWord(data, 12, count: 4)), "decoded": Int(readWord(data, 16, count: 4)),
+            "surface_submitted": Int(readWord(data, 20, count: 4))])
+    }
+
+    func isCurrent(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected }
+    }
+
+    func takeTransportSample(generation: UInt64) -> [String: Int]? {
+        queue.sync {
+            guard authenticated, generation == self.generation else { return nil }
+            return diagnostics.takeTransportSample()
+        }
+    }
+
     private func disconnected(_ candidate: NWConnection) {
         guard client === candidate else { return }
         if authenticated {
+            diagnostics.record("disconnected")
             status("连接已断开，等待 Pro 8")
             peerChanged(nil, source, mode)
         }
@@ -360,9 +473,10 @@ final class CastHost: @unchecked Sendable {
         heartbeat = nil
         client = nil
         authenticated = false
+        requestedSources = nil
+        selectingSource = false
         readyToStream = false
         sentConfig = false
-        windowInputPTS = nil
         pending = 0
         candidate.stateUpdateHandler = nil
         candidate.cancel()
@@ -386,20 +500,19 @@ final class CastHost: @unchecked Sendable {
             }
             if !sentConfig {
                 guard let (sps, pps) = frame.config else { return false }
-                var config = be(UInt16(mode.width)) + be(UInt16(mode.height))
+                guard sps.count + pps.count + 7 <= 4096 else { return false }
+                var config = be(generation) + be(UInt16(mode.width)) + be(UInt16(mode.height))
                 let isWindow = source?.isWindow == true
                 config.append((mouse == nil ? 0 : 1) | (isWindow ? 2 : 0))
-                windowInputPTS = isWindow ? be(frame.pts) : nil
                 config += be(UInt16(sps.count)) + sps + pps
-                send(packet(4, config), to: client)
+                guard send(packet(4, config), to: client) else { return false }
                 sentConfig = true
             }
             var payload = be(frame.pts)
             payload.append(frame.config == nil ? 0 : 1)
             payload += frame.bytes
             guard payload.count <= 2 * 1024 * 1024 else { return false }
-            send(packet(5, payload), to: client)
-            return true
+            return send(packet(5, payload), to: client, isVideo: true)
         }
     }
 
@@ -407,8 +520,14 @@ final class CastHost: @unchecked Sendable {
         Data([type]) + be(UInt32(payload.count)) + payload
     }
 
-    private func send(_ data: Data, to client: NWConnection) {
+    private func send(_ data: Data, to client: NWConnection, isVideo: Bool = false) -> Bool {
+        guard pending < 6 else {
+            diagnostics.record("send_queue_full")
+            disconnected(client)
+            return false
+        }
         pending += 1
+        let sourceGeneration = generation
         let deadline = DispatchWorkItem { [weak self, weak client] in
             if let self, let client { self.disconnected(client) }
         }
@@ -418,13 +537,18 @@ final class CastHost: @unchecked Sendable {
             guard let self, let client, self.client === client else { return }
             self.pending -= 1
             if error != nil { self.disconnected(client) }
+            else if isVideo, self.generation == sourceGeneration { self.diagnostics.countVideoBytes(data.count - 14) }
         })
+        return true
     }
 
-    func sendSources(_ data: Data) {
-        guard data.count <= 96 * 1024 else { return }
+    func sendSources(_ data: Data, generation: UInt64) {
         queue.async {
-            if let client = self.client, self.authenticated { self.send(self.packet(8, data), to: client) }
+            guard let client = self.client, self.authenticated, self.generation == generation,
+                  self.requestedSources == generation else { return }
+            self.requestedSources = nil
+            let payload = data.count <= 96 * 1024 ? data : Data("[]".utf8)
+            _ = self.send(self.packet(8, be(generation) + payload), to: client)
         }
     }
 
@@ -433,24 +557,27 @@ final class CastHost: @unchecked Sendable {
             self.mouse?.release()
             self.source = source
             self.mode = mode
-            self.allowControl = allowControl
             self.mouse = allowControl ? source.flatMap(MouseControl.init(source:)) : nil
             guard let client = self.client, self.authenticated else { return }
-            self.generation &+= 1
+            self.generation += 1
+            _ = self.diagnostics.takeTransportSample()
             self.readyToStream = false
             self.sentConfig = false
-            self.windowInputPTS = nil
-            self.send(self.packet(11, Data(reason.utf8.prefix(512))), to: client)
+            self.requestedSources = nil
+            self.selectingSource = false
+            let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
+            guard self.send(self.packet(11, be(self.generation) + Data(detail.utf8)), to: client)
+            else { return }
             self.peerChanged(self.generation, source, mode)
             self.status(source == nil ? reason : (self.mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
         }
     }
 
     func sendAudio(_ pcm: Data, generation: UInt64) {
-        queue.async {
+        queue.sync {
             guard let client = self.client, self.authenticated, self.sentConfig,
                   self.generation == generation, self.pending < 3 else { return }
-            self.send(self.packet(10, pcm), to: client)
+            _ = self.send(self.packet(10, pcm), to: client)
         }
     }
 

@@ -26,6 +26,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var working = false
     private var message = "等待 USB 连接"
     private var low = false
+    private let diagnostics = CastDiagnostics()
+    private var choicesGeneration: UInt64?
     private var wantsControl = true
     private var virtualDisplay: NSObject?
     private var virtualID: CGDirectDisplayID?
@@ -106,6 +108,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
             add("低负载画质（20 fps）", #selector(toggleQuality)).state = low ? .on : .off
         }
         menu.addItem(.separator())
+        add("导出本地诊断…", #selector(exportDiagnostics))
         add("退出 Aico Deck 投屏", #selector(quit))
     }
 
@@ -135,6 +138,15 @@ final class CastApp: NSObject, NSApplicationDelegate {
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func exportDiagnostics() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "aico-cast-diagnostics.json"
+        panel.begin { [weak self] result in
+            guard let self, result == .OK, let url = panel.url else { return }
+            do { try self.diagnostics.export(to: url) }
+            catch { self.alert("导出失败", "无法写入所选位置") }
+        }
+    }
     @objc private func chooseDisplay() { chooseSource(window: false) }
     @objc private func chooseWindow() { chooseSource(window: true) }
     @objc private func stopFromMenu() { stop("已停止自动连接") }
@@ -311,20 +323,27 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func sendOptions(to id: UUID) {
+    private func sendOptions(to id: UUID, generation: UInt64) {
         Task {
-            guard let options = try? await options(), id == operationID else { return }
+            guard id == operationID, host?.isCurrent(generation) == true else { return }
+            let options = (try? await options()) ?? []
+            guard id == operationID, host?.isCurrent(generation) == true else { return }
             choices = Dictionary(options.map { ($0.source.key, $0.source) }, uniquingKeysWith: { first, _ in first })
+            choicesGeneration = generation
             let rows: [[String: Any]] = options.map {
                 ["id": $0.source.key, "title": String($0.title.prefix(220)), "selected": $0.source.key == current?.key]
             }
-            if let data = try? JSONSerialization.data(withJSONObject: rows) { host?.sendSources(data) }
+            let data = (try? JSONSerialization.data(withJSONObject: rows)) ?? Data("[]".utf8)
+            host?.sendSources(data, generation: generation)
         }
     }
 
-    private func changeFromReceiver(_ key: String, id: UUID) {
-        guard operationID == id else { return }
-        guard let source = choices[key] else { install(current, reason: "该来源已失效"); return }
+    private func changeFromReceiver(_ key: String, id: UUID, generation: UInt64) {
+        guard operationID == id, host?.isCurrent(generation) == true else { return }
+        guard choicesGeneration == generation, let source = choices[key] else {
+            install(current, reason: "该来源已失效")
+            return
+        }
         if case .window(let window) = source, canControl(prompt: false),
            let pid = window.owningApplication?.processID {
             NSRunningApplication(processIdentifier: pid)?.activate(options: [])
@@ -413,10 +432,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
                             guard let self, self.operationID == id else { return }
                             self.peerChanged(generation, source: activeSource, mode: mode, operation: id)
                         }
-                    }, sourceRequest: { [weak self] in
-                        DispatchQueue.main.async { self?.sendOptions(to: id) }
-                    }, sourceSelected: { [weak self] key in
-                        DispatchQueue.main.async { self?.changeFromReceiver(key, id: id) }
+                    }, diagnostics: diagnostics, sourceRequest: { [weak self] generation in
+                        DispatchQueue.main.async { self?.sendOptions(to: id, generation: generation) }
+                    }, sourceSelected: { [weak self] key, generation in
+                        DispatchQueue.main.async { self?.changeFromReceiver(key, id: id, generation: generation) }
                     })
                 self.host = host
                 try host.start()
@@ -592,6 +611,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         releaseExtension()
         current = nil
         choices = [:]
+        choicesGeneration = nil
         working = false
         message = next
         rebuild()

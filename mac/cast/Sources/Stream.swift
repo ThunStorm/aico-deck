@@ -48,6 +48,11 @@ enum CastSource {
         return false
     }
 
+    var requiresScreenPermission: Bool {
+        if case .pattern = self { return false }
+        return true
+    }
+
     static func windowBounds(_ id: CGWindowID) -> CGRect? {
         let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
         guard let row = rows?.first(where: {
@@ -119,6 +124,9 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var waitingForFrame = false
     private var forceSync = true
     private var frameIndex: Int64 = 0
+    private var statsAt = ProcessInfo.processInfo.systemUptime
+    private var captured = 0
+    private var completed = 0
     #if CAST_QA
     private var patternStatsAt = ProcessInfo.processInfo.systemUptime
     private var patternGenerated: Int64 = 0
@@ -229,11 +237,13 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         }
         windowBlankSince = nil
         guard let image = sample.imageBuffer else { return }
+        captured += 1
         lastImage = image
         encode(image, at: sample.presentationTimeStamp)
     }
 
     private func refreshStaticFrame() {
+        sampleDiagnostics()
         guard let image = lastImage, lastSubmittedTime.isValid else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         let delta = CMTimeSubtract(now, lastSubmittedTime).seconds
@@ -339,6 +349,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                     guard status == noErr, let sample else { self.forceSync = true; return }
                     do {
                         let output = try Self.packet(sample)
+                        self.completed += 1
                         self.forceSync = !host.submit(output, generation: self.generation)
                         #if CAST_QA
                         if case .pattern = self.source {
@@ -358,6 +369,18 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             waitingForFrame = false
             host.captureFailed(CastError("H.264 编码失败（\(result)）"), generation: generation)
         }
+    }
+
+    private func sampleDiagnostics() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - statsAt >= 10, let host, var values = host.takeTransportSample(generation: generation) else { return }
+        values["interval_ms"] = Int((now - statsAt) * 1000)
+        values["captured"] = captured
+        values["encoded"] = completed
+        host.diagnostics.record("host_sample", values)
+        statsAt = now
+        captured = 0
+        completed = 0
     }
 
     struct Encoded {
@@ -416,6 +439,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     private func drawPattern() {
+        sampleDiagnostics()
         guard !stopped, host?.acceptingVideo(generation: generation) == true else { return }
         var image: CVPixelBuffer?
         CVPixelBufferCreate(nil, mode.width, mode.height, kCVPixelFormatType_32BGRA,
@@ -446,6 +470,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             }
         }
         CVPixelBufferUnlockBaseAddress(image, [])
+        captured += 1
         encode(image, at: CMTime(value: frameIndex, timescale: Int32(mode.fps)))
         frameIndex += 1
         #if CAST_QA

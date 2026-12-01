@@ -2,12 +2,15 @@ package local.aicodeck.pro8.cast;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -30,7 +33,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
-    private Button source, windowFit;
+    private Button source, windowFit, retry;
     private TextView watchOnly;
     private CastConnection session;
     private TouchControls touch;
@@ -45,8 +48,21 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         }
     };
     private boolean active;
+    private boolean screenStopped;
+    private int recoveries;
+    private long firstFrameAt, displayedGeneration;
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
+            screenStopped = true;
+            token = null;
+            stop(2);
+            showWaiting("屏幕已关闭，可手动重连");
+            retry.setVisibility(View.VISIBLE);
+        }
+    };
     private int width, height;
-    private Long windowFramePts;
+    private boolean windowSource;
     private boolean fillWindow = true;
     private AlertDialog sourcesDialog;
 
@@ -59,7 +75,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         video.getHolder().addCallback(this);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         touch = new TouchControls(video, (action, x, y, dx, dy) -> {
-            if (session != null) session.sendTouch(action, x, y, dx, dy, windowFramePts);
+            if (session != null) session.sendTouch(action, x, y, dx, dy, displayedGeneration);
         });
         video.setOnTouchListener(touch);
 
@@ -77,6 +93,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         status.setGravity(Gravity.CENTER);
         status.setPadding(12, 18, 12, 12);
         panel.addView(status);
+        retry = new Button(this);
+        retry.setText("重连");
+        retry.setVisibility(View.GONE);
+        retry.setOnClickListener(view -> {
+            screenStopped = false;
+            recoveries = 0;
+            startIfReady();
+        });
+        panel.addView(retry);
         watchOnly = new TextView(this);
         watchOnly.setText("仅观看");
         watchOnly.setGravity(Gravity.CENTER);
@@ -131,13 +156,17 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             acceptToken(next);
         }
         if (session != null) return;
+        if (!isFinishing() && active && interactive()) {
+            screenStopped = false;
+            recoveries = 0;
+        }
         showWaiting("正在等待 Mac 有线投屏…");
         startIfReady();
     }
 
     private void acceptToken(String next) {
         if (next == null || !next.matches("[a-f0-9]{32}") || next.equals(token)) return;
-        stop();
+        stop(0);
         token = next;
         startIfReady();
     }
@@ -147,6 +176,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         active = true;
         registerReceiver(reopenGrant, new IntentFilter(getPackageName() + ".REOPEN_GRANT"),
             "android.permission.DUMP", null);
+        registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         immersive();
         startIfReady();
     }
@@ -154,8 +184,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onPause() {
         active = false;
         unregisterReceiver(reopenGrant);
-        stop();
-        if (token != null) showWaiting("返回投屏页后自动连接");
+        unregisterReceiver(screenOff);
+        token = null;
+        recoveries = 0;
+        stop(1);
+        showWaiting("返回投屏页后可连接");
         super.onPause();
     }
 
@@ -172,7 +205,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
-    private void stop() {
+    private void stop(int reason) {
         if (sourcesDialog != null) {
             sourcesDialog.dismiss();
             sourcesDialog = null;
@@ -180,15 +213,21 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         source.setVisibility(View.GONE);
         windowFit.setVisibility(View.GONE);
         touch.reset(false);
+        displayedGeneration = 0;
         CastConnection old = session;
         session = null;
         reopenRequest = null;
-        if (old != null) old.close();
+        if (old != null) old.close(reason);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void showWaiting(String message) {
         touch.setEnabled(false);
+        displayedGeneration = 0;
+        if (sourcesDialog != null) {
+            sourcesDialog.dismiss();
+            sourcesDialog = null;
+        }
         windowFit.setVisibility(View.GONE);
         panel.setVisibility(View.VISIBLE);
         status.setText(message);
@@ -208,8 +247,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surface = null;
-        stop();
-        if (token != null) showWaiting("正在等待显示区域…");
+        stop(3);
+        showWaiting("正在等待显示区域…");
     }
 
     private void fitVideo() {
@@ -219,7 +258,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         int w = (int) (width * scale), h = (int) (height * scale);
         w = Math.max(1, w);
         h = Math.max(1, h);
-        float zoom = windowFramePts != null && fillWindow
+        float zoom = windowSource && fillWindow
             ? Math.max((float) root.getWidth() / w, (float) root.getHeight() / h) : 1f;
         if (params.width == w && params.height == h && video.getScaleX() == zoom) return;
         touch.reset(true);
@@ -237,8 +276,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void showSources(CastConnection from, String payload) {
-        if (session != from || !hasWindowFocus()) return;
+    private void showSources(CastConnection from, long generation, String payload) {
+        if (session != from || !from.isCurrent(generation) || !hasWindowFocus()) return;
         try {
             JSONArray data = new JSONArray(payload);
             String[] names = new String[data.length()];
@@ -254,9 +293,9 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             sourcesDialog = new AlertDialog.Builder(this).setTitle("Mac 投屏来源")
                 .setSingleChoiceItems(names, selected, (dialog, row) -> {
                     dialog.dismiss();
-                    if (session != from) return;
+                    if (session != from || !from.isCurrent(generation)) return;
                     showWaiting("正在切换来源…");
-                    from.selectSource(ids[row]);
+                    from.selectSource(ids[row], generation);
                 })
                 .setNegativeButton("返回", null).create();
             sourcesDialog.show();
@@ -265,21 +304,34 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    private boolean interactive() {
+        return getSystemService(PowerManager.class).isInteractive() &&
+            !getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
     private void startIfReady() {
-        if (session != null || surface == null || !active) return;
+        if (session != null || surface == null || !active || screenStopped || !interactive()) return;
+        retry.setVisibility(View.GONE);
+        firstFrameAt = 0;
         reopenRequest = token == null ? UUID.randomUUID().toString().replace("-", "") : null;
         session = new CastConnection(this, surface, token, reopenRequest, new CastConnection.Listener() {
             @Override public void waiting(CastConnection from, String reason) {
                 runOnUiThread(() -> { if (session == from) showWaiting(reason); });
             }
 
-            @Override public void rejected(CastConnection from) {
+            @Override public void ended(CastConnection from, boolean canRetry, String reason) {
                 runOnUiThread(() -> {
                     if (session != from) return;
-                    token = null;
-                    stop();
-                    showWaiting("正在恢复 Mac 有线投屏…");
-                    startIfReady();
+                    if (firstFrameAt > 0 && SystemClock.elapsedRealtime() - firstFrameAt >= 5000) recoveries = 0;
+                    stop(0);
+                    if (canRetry && recoveries < 3 && active && !screenStopped && interactive()) {
+                        recoveries++;
+                        showWaiting("正在恢复 Mac 有线投屏…");
+                        startIfReady();
+                    } else {
+                        showWaiting(reason);
+                        retry.setVisibility(View.VISIBLE);
+                    }
                 });
             }
 
@@ -287,18 +339,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 runOnUiThread(() -> { if (session == from) source.setVisibility(View.VISIBLE); });
             }
 
-            @Override public void sources(CastConnection from, String list) {
-                runOnUiThread(() -> showSources(from, list));
+            @Override public void sources(CastConnection from, long generation, String list) {
+                runOnUiThread(() -> showSources(from, generation, list));
             }
 
-            @Override public void video(CastConnection from, int w, int h, boolean control, Long framePts) {
+            @Override public void video(CastConnection from, int w, int h, boolean control, boolean window, long generation) {
                 runOnUiThread(() -> {
-                    if (session != from) return;
+                    if (session != from || !from.isCurrent(generation)) return;
+                    if (firstFrameAt == 0) firstFrameAt = SystemClock.elapsedRealtime();
                     width = w;
                     height = h;
-                    windowFramePts = framePts;
+                    windowSource = window;
                     fitVideo();
-                    windowFit.setVisibility(framePts != null ? View.VISIBLE : View.GONE);
+                    displayedGeneration = generation;
+                    windowFit.setVisibility(window ? View.VISIBLE : View.GONE);
                     touch.setEnabled(control);
                     video.setContentDescription(control ? "Mac 画面，可触控" : "Mac 画面，仅观看");
                     panel.setVisibility(View.GONE);
@@ -308,6 +362,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
         });
+        token = null;
         session.start();
     }
 }

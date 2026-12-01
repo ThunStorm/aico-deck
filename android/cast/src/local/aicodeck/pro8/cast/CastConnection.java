@@ -3,6 +3,8 @@ package local.aicodeck.pro8.cast;
 import android.content.Context;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
@@ -17,20 +19,24 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class CastConnection {
     interface Listener {
         void waiting(CastConnection from, String reason);
-        void rejected(CastConnection from);
+        void ended(CastConnection from, boolean retry, String reason);
         void authenticated(CastConnection from);
-        void sources(CastConnection from, String payload);
-        void video(CastConnection from, int width, int height, boolean control, Long windowFramePts);
+        void sources(CastConnection from, long generation, String payload);
+        void video(CastConnection from, int width, int height, boolean control, boolean window, long generation);
     }
 
     private static final String TAG = "AicoCast";
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
-        HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12;
+        HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
+        STOP = 13, STATS = 14;
+    private static final int VERSION = 1, CAPABILITIES = 0x000f;
+    private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
     private static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Surface surface;
@@ -40,6 +46,8 @@ final class CastConnection {
     private volatile boolean closed;
     private volatile Socket socket;
     private volatile ArrayBlockingQueue<byte[]> touches;
+    private volatile long epoch, generation;
+    private long sequence;
     private final Thread worker = new Thread(this::run, "cast-receiver");
 
     CastConnection(Context context, Surface surface, String token, String reopenRequest, Listener listener) {
@@ -52,38 +60,50 @@ final class CastConnection {
 
     void start() { worker.start(); }
 
-    void close() {
+    synchronized void close(int reason) {
+        if (closed) return;
         closed = true;
-        closeSocket(socket);
-        worker.interrupt();
+        Socket peer = socket;
+        ArrayBlockingQueue<byte[]> queue = touches;
+        if (queue == null || reason == 0) {
+            closeSocket(peer);
+            return;
+        }
+        queue.clear();
+        queue.offer(ByteBuffer.allocate(10).put((byte) STOP).putLong(epoch).put((byte) reason).array());
+        new Handler(Looper.getMainLooper()).postDelayed(() -> closeSocket(peer), 150);
     }
 
-    void sendTouch(int action, float x, float y, int dx, int dy, Long windowFramePts) {
-        ByteBuffer message = ByteBuffer.allocate(windowFramePts == null ? 10 : 18)
-            .put((byte) TOUCH).put((byte) action)
+    boolean isCurrent(long source) { return !closed && source == generation; }
+
+    void sendTouch(int action, float x, float y, int dx, int dy, long source) {
+        if (source == 0 || !isCurrent(source)) return;
+        ByteBuffer message = control(TOUCH, 9, source).put((byte) action)
             .putShort((short) Math.round(x * 65535)).putShort((short) Math.round(y * 65535))
             .putShort((short) dx).putShort((short) dy);
-        if (windowFramePts != null) message.putLong(windowFramePts);
         send(message.array());
     }
 
-    void requestSources() { send(new byte[] {SOURCES}); }
+    void requestSources() { send(control(SOURCES, 0, generation).array()); }
 
-    void selectSource(String id) {
+    void selectSource(String id, long source) {
         byte[] value = id.getBytes(StandardCharsets.UTF_8);
-        byte[] message = ByteBuffer.allocate(1 + value.length).put((byte) SELECT).put(value).array();
-        send(message);
+        if (isCurrent(source) && value.length >= 1 && value.length <= 72) {
+            send(control(SELECT, value.length, source).put(value).array());
+        }
     }
 
-    private void send(byte[] message) {
+    private ByteBuffer control(int type, int size, long source) {
+        return ByteBuffer.allocate(25 + size).put((byte) type).putLong(epoch).putLong(source).putLong(++sequence);
+    }
+
+    private synchronized void send(byte[] message) {
         ArrayBlockingQueue<byte[]> queue = touches;
-        if (queue != null && !queue.offer(message)) closeSocket(socket);
+        if (!closed && queue != null && !queue.offer(message) && message[0] != STATS) closeSocket(socket);
     }
 
     private void run() {
-        long retryDelay = 700;
-        String lastFailure = "";
-        while (!closed) {
+        for (int attempt = 0; attempt < (token == null ? 4 : 1) && !closed; attempt++) {
             try (Socket next = new Socket()) {
                 socket = next;
                 if (closed) return;
@@ -98,36 +118,42 @@ final class CastConnection {
                     next.getInputStream().read();
                 } else {
                     receive(next);
-                    retryDelay = 700;
+                    break;
                 }
+            } catch (Incompatible e) {
+                if (!closed) listener.ended(this, false, INCOMPATIBLE);
+                return;
             } catch (IOException | RuntimeException e) {
                 if (closed) return;
-                String reason = e.getClass().getSimpleName();
-                if (!reason.equals(lastFailure)) Log.d(TAG, "会话结束: " + e);
-                lastFailure = reason;
-                listener.waiting(this, "等待 Mac 有线投屏…");
+                Log.d(TAG, "会话结束: " + e.getClass().getSimpleName());
             } finally {
                 touches = null;
                 socket = null;
             }
-            if (!closed) SystemClock.sleep(retryDelay);
-            retryDelay = Math.min(retryDelay + 300, 2000);
+            if (!closed && token == null && attempt < 3) SystemClock.sleep(1400);
         }
+        if (!closed) listener.ended(this, token != null, "连接已停止，可手动重连");
     }
+
+    private static final class Incompatible extends IOException {}
 
     private void receive(Socket next) throws IOException {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
-        write(out, HELLO, ("VC2:" + token).getBytes(StandardCharsets.US_ASCII));
-        int first = in.readUnsignedByte();
-        if (in.readInt() != 0) throw new IOException("invalid handshake");
+        write(out, HELLO, ByteBuffer.allocate(40).put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
+            .putShort((short) VERSION).putShort((short) CAPABILITIES).array());
+        int first = in.read();
+        if (first < 0) throw new Incompatible();
+        int length = in.readInt();
         if (first == REJECT) {
-            closed = true;
-            listener.rejected(this);
+            if (length != 1 || in.readUnsignedByte() != 1) throw new Incompatible();
             return;
         }
-        if (first != OK) throw new IOException("missing handshake");
-        listener.authenticated(this);
+        if (first != OK || length != 20 || in.readUnsignedShort() != VERSION ||
+            in.readUnsignedShort() != CAPABILITIES) throw new Incompatible();
+        epoch = in.readLong();
+        generation = in.readLong();
+        if (epoch == 0 || generation <= 0) throw new Incompatible();
         Decoder decoder = null;
         CastAudio audio = null;
         Thread sender = null;
@@ -140,6 +166,10 @@ final class CastConnection {
                         out.writeByte(touch[0]);
                         out.writeInt(touch.length - 1);
                         out.write(touch, 1, touch.length - 1);
+                        if (touch[0] == STOP) {
+                            closeSocket(next);
+                            return;
+                        }
                     }
                 } catch (IOException e) {
                     closeSocket(next);
@@ -147,42 +177,60 @@ final class CastConnection {
                     Thread.currentThread().interrupt();
                 }
             }, "cast-touch");
-            touches = queue;
+            synchronized (this) {
+                if (closed) return;
+                touches = queue;
+            }
             sender.start();
-            while (!closed) {
+            listener.authenticated(this);
+            while (!next.isClosed()) {
                 int type = in.readUnsignedByte();
                 int size = in.readInt();
+                if (closed) {
+                    try { sender.join(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    break;
+                }
                 if (size < 0 || size > MAX_FRAME) throw new IOException("invalid packet length");
-                if (type == HEARTBEAT && size == 0) continue;
-                if (type == RESET && size <= 512) {
-                    byte[] text = new byte[size];
+                if (type == HEARTBEAT && size == 0) {
+                    send(ByteBuffer.allocate(9).put((byte) HEARTBEAT).putLong(epoch).array());
+                    continue;
+                }
+                if (type == RESET && size >= 8 && size <= 520) {
+                    long source = in.readLong();
+                    if (source <= generation) throw new IOException("invalid source generation");
+                    generation = source;
+                    byte[] text = new byte[size - 8];
                     in.readFully(text);
                     if (decoder != null) { decoder.stop(); decoder = null; }
                     if (audio != null) { audio.close(); audio = null; }
-                    listener.waiting(this, new String(text, StandardCharsets.UTF_8));
-                } else if (type == SOURCES && size <= 96 * 1024) {
-                    byte[] text = new byte[size];
+                    listener.waiting(this, decodeText(text));
+                } else if (type == SOURCES && size >= 8 && size <= 96 * 1024 + 8) {
+                    long source = in.readLong();
+                    byte[] text = new byte[size - 8];
                     in.readFully(text);
-                    listener.sources(this, new String(text, StandardCharsets.UTF_8));
-                } else if (type == AUDIO && size > 0 && size <= 32 * 1024 && size % 4 == 0) {
+                    if (isCurrent(source)) listener.sources(this, source, decodeText(text));
+                } else if (type == AUDIO && decoder != null && size > 0 && size <= 32 * 1024 && size % 4 == 0) {
                     byte[] pcm = new byte[size];
                     in.readFully(pcm);
                     if (audio == null) audio = new CastAudio(context);
                     audio.offer(pcm);
-                } else if (type == CONFIG && size >= 11 && size <= 4096 && decoder == null) {
-                    byte[] data = new byte[size];
+                } else if (type == CONFIG && size >= 19 && size <= 4104 && decoder == null) {
+                    if (in.readLong() != generation) throw new IOException("invalid configuration generation");
+                    byte[] data = new byte[size - 8];
                     in.readFully(data);
                     decoder = new Decoder(next, ByteBuffer.wrap(data));
                     decoder.start();
                 } else if (type == FRAME && size > 9 && decoder != null) {
                     long pts = in.readLong();
-                    boolean sync = in.readUnsignedByte() != 0;
+                    int flags = in.readUnsignedByte();
+                    if (flags > 1) throw new IOException("invalid AVC frame flags");
                     byte[] frame = new byte[size - 9];
                     in.readFully(frame);
                     if (decoder.ready && decoder.frames.size() >= 9) {
                         throw new IOException("解码队列积压");
                     }
-                    if (!decoder.frames.offer(new Frame(pts, sync, frame))) {
+                    decoder.received.incrementAndGet();
+                    if (!decoder.frames.offer(new Frame(pts, flags == 1, frame))) {
                         throw new IOException("解码器启动超时");
                     }
                 } else {
@@ -196,6 +244,10 @@ final class CastConnection {
             if (audio != null) audio.close();
             if (decoder != null) decoder.stop();
         }
+    }
+
+    private static String decodeText(byte[] value) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(value)).toString();
     }
 
     private static void write(DataOutputStream stream, int type, byte[] payload) throws IOException {
@@ -228,6 +280,8 @@ final class CastConnection {
         final MediaFormat format;
         final int width, height;
         final boolean control, window;
+        final long sourceGeneration = generation;
+        final AtomicInteger received = new AtomicInteger();
 
         Decoder(Socket peer, ByteBuffer config) throws IOException {
             this.peer = peer;
@@ -237,7 +291,7 @@ final class CastConnection {
             control = (flags & 1) != 0;
             window = (flags & 2) != 0;
             int spsBytes = config.getShort() & 65535;
-            if (width < 16 || width > 1280 || height < 16 || height > 800 ||
+            if ((flags & ~3) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
                 spsBytes <= 0 || spsBytes >= config.remaining()) throw new IOException("invalid AVC config");
             byte[] sps = new byte[spsBytes], pps = new byte[config.remaining() - spsBytes];
             config.get(sps).get(pps);
@@ -255,13 +309,14 @@ final class CastConnection {
             // with any retry. The codec itself is exclusively owned by this worker.
             boolean interrupted = Thread.interrupted();
             try { thread.join(1000); } catch (InterruptedException e) { interrupted = true; }
+            if (thread.isAlive()) closeSocket(peer);
             if (interrupted) Thread.currentThread().interrupt();
         }
 
         private void decode() {
             MediaCodec codec = null;
             long started = SystemClock.elapsedRealtime(), statsAt = started;
-            int shown = 0, intervalFrames = 0;
+            int shown = 0, decoded = 0, submitted = 0;
             try {
                 codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
                 Log.i(TAG, "AVC " + codec.getName() + " " + width + "x" + height);
@@ -270,7 +325,6 @@ final class CastConnection {
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                 Frame frame = null;
                 boolean synced = false;
-                Long windowFramePts = null;
                 while (!peer.isClosed() && !closed && !Thread.currentThread().isInterrupted()) {
                     if (frame == null) frame = frames.poll(6, TimeUnit.MILLISECONDS);
                     if (frame != null && (synced || frame.sync)) {
@@ -281,7 +335,6 @@ final class CastConnection {
                                 throw new IOException("AVC input too large");
                             }
                             data.put(frame.bytes);
-                            if (!synced && window) windowFramePts = frame.pts;
                             codec.queueInputBuffer(input, 0, frame.bytes.length, frame.pts,
                                 frame.sync ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                             synced = true;
@@ -292,19 +345,24 @@ final class CastConnection {
                     }
                     int output;
                     while ((output = codec.dequeueOutputBuffer(info, 0)) >= 0) {
+                        decoded++;
                         codec.releaseOutputBuffer(output, true);
-                        intervalFrames++;
+                        submitted++;
                         if (++shown == 1) {
                             ready = true;
                             Log.i(TAG, "首帧 " + (SystemClock.elapsedRealtime() - started) + " ms");
-                            listener.video(CastConnection.this, width, height, control, windowFramePts);
+                            if (isCurrent(sourceGeneration)) listener.video(CastConnection.this,
+                                width, height, control, window, sourceGeneration);
                         }
                     }
                     long now = SystemClock.elapsedRealtime();
                     if (now - statsAt >= 10000) {
-                        Log.i(TAG, "提交显示 " + intervalFrames + " 帧 / " + (now - statsAt) + " ms");
+                        Log.i(TAG, "提交显示 " + submitted + " 帧 / " + (now - statsAt) + " ms");
+                        if (isCurrent(sourceGeneration)) send(ByteBuffer.allocate(25).put((byte) STATS)
+                            .putLong(sourceGeneration).putInt((int) (now - statsAt)).putInt(received.getAndSet(0))
+                            .putInt(decoded).putInt(submitted).array());
                         statsAt = now;
-                        intervalFrames = 0;
+                        decoded = submitted = 0;
                     }
                 }
             } catch (InterruptedException e) {
