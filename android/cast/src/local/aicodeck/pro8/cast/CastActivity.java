@@ -2,7 +2,10 @@ package local.aicodeck.pro8.cast;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -15,6 +18,8 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.UUID;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -31,6 +36,14 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private TouchControls touch;
     private Surface surface;
     private String token;
+    private String reopenRequest;
+    private final BroadcastReceiver reopenGrant = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!active || reopenRequest == null ||
+                !reopenRequest.equals(intent.getStringExtra("request"))) return;
+            acceptToken(intent.getStringExtra("token"));
+        }
+    };
     private boolean active;
     private int width, height;
     private AlertDialog sourcesDialog;
@@ -104,26 +117,32 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             (getPackageName() + ".UsbStart").equals(intent.getComponent().getClassName())) {
             String next = intent.getStringExtra("token");
             intent.removeExtra("token");
-            if (next != null && next.matches("[a-f0-9]{32}")) {
-                if (session != null && next.equals(token)) return;
-                stop();
-                token = next;
-            }
+            acceptToken(next);
         }
         if (session != null) return;
-        showWaiting(token == null ? "连接 USB，并在 Mac 打开 Aico Deck 投屏" : "正在连接 Mac…");
+        showWaiting("正在等待 Mac 有线投屏…");
+        startIfReady();
+    }
+
+    private void acceptToken(String next) {
+        if (next == null || !next.matches("[a-f0-9]{32}") || next.equals(token)) return;
+        stop();
+        token = next;
         startIfReady();
     }
 
     @Override public void onResume() {
         super.onResume();
         active = true;
+        registerReceiver(reopenGrant, new IntentFilter(getPackageName() + ".REOPEN_GRANT"),
+            "android.permission.DUMP", null);
         immersive();
         startIfReady();
     }
 
     @Override public void onPause() {
         active = false;
+        unregisterReceiver(reopenGrant);
         stop();
         if (token != null) showWaiting("返回投屏页后自动连接");
         super.onPause();
@@ -151,6 +170,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         touch.reset(false);
         CastConnection old = session;
         session = null;
+        reopenRequest = null;
         if (old != null) old.close();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -225,8 +245,9 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startIfReady() {
-        if (session != null || surface == null || !active || token == null) return;
-        session = new CastConnection(this, surface, token, new CastConnection.Listener() {
+        if (session != null || surface == null || !active) return;
+        reopenRequest = token == null ? UUID.randomUUID().toString().replace("-", "") : null;
+        session = new CastConnection(this, surface, token, reopenRequest, new CastConnection.Listener() {
             @Override public void waiting(CastConnection from, String reason) {
                 runOnUiThread(() -> { if (session == from) showWaiting(reason); });
             }
@@ -236,7 +257,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     if (session != from) return;
                     token = null;
                     stop();
-                    showWaiting("连接已更新，请重新插线或在 Mac 重新开始");
+                    showWaiting("正在恢复 Mac 有线投屏…");
+                    startIfReady();
                 });
             }
 

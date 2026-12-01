@@ -9,7 +9,7 @@
 | Pro 8 | X08A，`XiaoAiTongXue/mi_x08a/mi_x08a:9/PPR1.180610.011/924:user/dev-keys`，API 28，`armeabi-v7a,armeabi`，1280 × 800、160 dpi，MemTotal 986128 kB，WebView 72.0.3626.121 |
 | Mac | Mac16,10，arm64，macOS 26.6.2 (25G83)，Xcode Command Line Tools；发行版录屏和辅助功能由用户手动授权。整屏回归捕获当前 Mac 的 1920 × 1080 会话显示器「UU远程 1」。实体显示器共存仍需验证。 |
 | USB | 单台已授权 X08A；经 USB 2.0 Hub，设备 `0e8d:201c`、High-Speed 枚举。线材型号未记录。 |
-| Android APK | [aico-cast-pro8.apk](../../android/cast/build/aico-cast-pro8.apk)，`local.aicodeck.pro8.cast`，25,003 B，min/targetSdk 28，无 JNI；SHA-256 `d79c160a762dff3b6ed5692f2dcb5e6e4be00923671ba46ab6b9fcf1a1d988d3` |
+| Android APK | [0.3.0 安装回拉 APK](../../android/cast/build/phase-0-evidence/installed.apk)，`local.aicodeck.pro8.cast`，25,003 B，min/targetSdk 28，无 JNI；SHA-256 `d79c160a762dff3b6ed5692f2dcb5e6e4be00923671ba46ab6b9fcf1a1d988d3` |
 | Android 安装与签名 | 同一现有开发证书 SHA-256 `9d419eaa0b5ef1b151a9b18318c1a902e10314c9c193cd24ddfc2a0e503a2af0`。新版并行安装成功，回拉与产物逐字节一致。旧 `local.vibeconsole.pro8.cast` versionCode 2 仍在装。 |
 | Mac 发行 ZIP | [aico-cast-mac.zip](../../mac/cast/build/aico-cast-mac.zip)，`local.aicodeck.mac.cast`，0.3.0/3，arm64，min macOS 14，ad hoc 签名通过严格校验，ZIP 完整校验通过。136,448 B，App 磁盘占用 416 KiB（`du -sk`）；SHA-256 `b85578aede785242a927a8cd6805cd3cf021a76a3bf877861ee96c0d8194e29d` |
 | Mac QA ZIP | [aico-cast-mac.zip](../../mac/cast/build/qa/aico-cast-mac.zip)，148,453 B，SHA-256 `10d27aa70e59f92083a09f5caf5a2e66331711136244f897b8f6e8eb1a9b4a21`；与正式 ZIP 分目录构建。 |
@@ -113,3 +113,23 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 用户新增音频输出偏好为**可单独选择 Mac 或 Pro 8 出声**，记录到 R05.01/R05.03 相关验收场景，Mac 本地输出控制依平台能力验证。无线麦回声和长时焦点恢复随 R05.04/R05.05 定位。上述反馈未触发实现或安装变更。
 
 **Phase 1 启动门禁仍未满足。** 当前明确的核心失败为指定窗口触控、USB 连着时主动重进。整屏真手势和五轮拔插已有用户通过回报，画面／触控延迟及音画仍缺量化记录，Launcher 共存只完成部分。60 FPS 和 AOA 延续原实验判定。
+
+## 2026-12-01 · 0.3.1 阻塞修复与复测
+
+仍在 Phase 0 独立 Worktree。0.3.1 的包身份及开发签名沿用 0.3.0，两个构建号均升至 4。X08A 924 仅覆盖升级 Cast 新包，回拉与实际构建逐字节一致。旧 Vibe Cast 和 Launcher 未卸载或替换。
+
+| 产物 | 大小 / SHA-256 |
+|---|---|
+| [0.3.1 APK](../../android/cast/build/aico-cast-pro8.apk) | 25,003 B · `6b5e0e1ceb0d58d153d141201966c17a837c3c9a310a3298509d13fca562f726` |
+| [0.3.1 Mac ZIP](../../mac/cast/build/repair/aico-cast-mac.zip) | 140,703 B · `a547e8815a400f365d090f1301d245677f13dc048152b97967e3d7e6d7ef494e` |
+
+构建使用 `android/cast/build.sh` 与 `VIBE_CAST_BUILD_DIR="$PWD/mac/cast/build/repair" mac/cast/build.sh`。双端编译、APK 同签名升级和 Mac 签名、ZIP 检查通过。
+
+- **退出后手动重进。** 前台接收端可在现有回环映射上发 VC2 类型 12，负载固定为 32 字节小写十六进制请求 ID。Mac 对请求限频、校验映射归属，并经既有 USB ADB 向仅在前台注册且要求发送方拥有 `DUMP` 的接收器下发新凭据。接收端仅接收本次请求对应回执，再走原 VC2 HELLO。主动退出会停止接收、注销监听，回执不会打开页面。接收端请求发出后保持连接，直到主机读完关闭。X08A 合成源连跑 4 次，退出后均保持停止，手动重进均重新取得画面，USB 映射始终不变，逐轮核验用时约 3.3–3.7 秒（包含 UI 自动化采样）。另将退出后的接收进程结束，再打开，实际桌面重新出帧。该次冷起的 Mac 仍为仅观看，留存约 29.2 FPS 的接收日志。
+- **指定窗口触控。** 本机 Core Graphics 在屏幕中心返回一个名为 Dock、层级 20、与显示器同尺寸的系统窗口。0.3.1 核对目标窗口 ID、普通窗口层叠与进程归属。对 Dock 的显示器大小显示层仅在显示器工作区域内排除，对其他上层覆盖使用 macOS 辅助功能命中结果。上一候选的设备回读显示「仅观看」，不能用其注入结果判定触控。对最终候选的同一命中函数，用本机两个真实 Cocoa 窗口验证：目标无遮挡命中、普通窗口覆盖拦截、移开覆盖恢复、目标关闭拦截。Pro 8 到指定窗口的 Cocoa 事件回执仍需在最终 Mac 候选的辅助功能和录屏授权生效后复测。
+- **Launcher 音乐长打断已定位，用户同意接受现有行为。** 在已播放的 Launcher 曲目上用 0.3.0 播放 36 秒 Mac 试音。22:17:43 看到 Launcher `LOSS_TRANSIENT`、Cast 持有临时焦点，22:17:59.498 在试音仍进行时出现 `Releasing idle music view`，22:18:19 停声后的焦点采样显示 Cast 已释放焦点，旧 Launcher 播放器未恢复。该情况按现有离开音乐页后的空闲回收记录，移出本轮修复及 Phase 1 阻塞条件。未改变 Launcher 的资源回收或音频策略。
+- 继续按已定阶段处理窗口填充、双端出声开关及无线麦监听回声。此候选保持原视口模式、媒体配置与音频焦点策略。
+
+本轮主要真机日志位于 [Phase 0 阻塞复测采样](../../android/cast/build/phase-0-evidence/blockers/)。
+
+**当前门禁。** 正常与冷启动重进通过自动化观察；长打断后的音乐页回收由用户接受。指定窗口的 Mac 层命中已验证，最终 0.3.1 的 Pro 8 到 Mac 窗口完整输入链路待 Mac 系统授权，Phase 1 暂未启动。

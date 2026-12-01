@@ -90,9 +90,10 @@ final class CastHost: @unchecked Sendable {
     private var source: CastSource?
     private var mode: VideoMode
     private var allowControl: Bool
-    private let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    private var token = ""
     private var launchedDevice: ADBDevice?
     private var nextLaunch: TimeInterval = 0
+    private var nextGrant: TimeInterval = 0
     private var listener: NWListener?
     private var usbTimer: DispatchSourceTimer?
     private var heartbeat: DispatchSourceTimer?
@@ -187,7 +188,8 @@ final class CastHost: @unchecked Sendable {
                 launchedDevice = nil
             }
             ownedDevice = device
-            guard launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch else { return }
+            guard launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch,
+                  let token = issueToken() else { return }
             nextLaunch = ProcessInfo.processInfo.systemUptime + 4
             let result = try adb.run(["-t", device.transport, "shell", "am", "start", "--activity-single-top", "-n",
                 "local.aicodeck.pro8.cast/.UsbStart", "--es", "token", token])
@@ -201,6 +203,29 @@ final class CastHost: @unchecked Sendable {
 
         } catch {
             report("ADB · " + error.localizedDescription)
+        }
+    }
+
+    private func issueToken() -> String? {
+        queue.sync {
+            guard listener != nil, client == nil else { return nil }
+            token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            return token
+        }
+    }
+
+    private func grantReopen(_ request: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextGrant else { return }
+        nextGrant = now + 1.2
+        usbQueue.async {
+            guard let device = self.ownedDevice, let target = self.muxPort,
+                  (try? self.adb.mappedTarget(device)) == target, let token = self.issueToken() else { return }
+            // A resumed Activity alone registers this DUMP-protected receiver.
+            // No credential crosses the unauthenticated socket and this cannot start an Activity.
+            _ = try? self.adb.run(["-t", device.transport, "shell", "am", "broadcast",
+                "--receiver-registered-only", "-a", "local.aicodeck.pro8.cast.REOPEN_GRANT",
+                "-p", "local.aicodeck.pro8.cast", "--es", "request", request, "--es", "token", token])
         }
     }
 
@@ -265,7 +290,7 @@ final class CastHost: @unchecked Sendable {
                 self.receive(candidate)
                 return
             }
-            guard (!self.authenticated && type == 1 && size == 36) ||
+            guard (!self.authenticated && ((type == 1 && size == 36) || (type == 12 && size == 32))) ||
                   (self.authenticated && type == 7 && size == 9) ||
                   (self.authenticated && type == 9 && (1...72).contains(size)) else {
                 self.disconnected(candidate)
@@ -275,8 +300,15 @@ final class CastHost: @unchecked Sendable {
                 [weak self, weak candidate] body, _, _, _ in
                 guard let self, let candidate, self.client === candidate else { return }
                 guard let body, body.count == size else { self.disconnected(candidate); return }
+                if type == 12 {
+                    self.disconnected(candidate)
+                    if body.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
+                        self.grantReopen(String(decoding: body, as: UTF8.self))
+                    }
+                    return
+                }
                 if type == 1 {
-                    guard body == Data(("VC2:" + self.token).utf8) else {
+                    guard !self.token.isEmpty, body == Data(("VC2:" + self.token).utf8) else {
                         self.failures += 1
                         candidate.send(content: self.packet(3), completion: .contentProcessed { _ in
                             self.disconnected(candidate)
@@ -428,6 +460,11 @@ private final class MouseControl {
     private let source: CastSource
     private var dragPoint: CGPoint?
     private var lastClick: (time: TimeInterval, point: CGPoint)?
+    private lazy var accessibility: AXUIElement = {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.08)
+        return system
+    }()
 
     init?(source: CastSource) {
         if case .pattern = source { return nil }
@@ -442,7 +479,7 @@ private final class MouseControl {
         func word(_ i: Int) -> UInt16 { (UInt16(data[i]) << 8) | UInt16(data[i + 1]) }
         let x = CGFloat(word(1)) / 65535, y = CGFloat(word(3)) / 65535
         let point = CGPoint(x: rect.minX + (rect.width - 1) * x, y: rect.minY + (rect.height - 1) * y)
-        if case .window(let window) = source, dragPoint == nil, !hits(windowID: window.windowID, point: point) {
+        if case .window(let window) = source, dragPoint == nil, !hits(window, point: point) {
             return
         }
         switch kind {
@@ -493,8 +530,9 @@ private final class MouseControl {
             return CGDisplayIsActive(display.displayID) == 0 ? nil : CGDisplayBounds(display.displayID)
         case .window(let window):
             let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.windowID) as? [[String: Any]]
-            guard let match = entries?.first,
-                  (match[kCGWindowIsOnscreen as String] as? Bool) == true,
+            guard let match = entries?.first(where: {
+                ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.windowID
+            }), (match[kCGWindowIsOnscreen as String] as? Bool) == true,
                   let raw = match[kCGWindowBounds as String] as? [String: Any] else { return nil }
             return CGRect(dictionaryRepresentation: raw as CFDictionary)
         case .pattern:
@@ -502,16 +540,53 @@ private final class MouseControl {
         }
     }
 
-    private func hits(windowID: CGWindowID, point: CGPoint) -> Bool {
-        let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                kCGNullWindowID) as? [[String: Any]]
-        let visible = entries?.first { info in
-            guard (info[kCGWindowLayer as String] as? Int ?? -1) >= 0,
-                  let raw = info[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
-            return frame.contains(point)
+    private func hits(_ window: SCWindow, point: CGPoint) -> Bool {
+        guard let owner = window.owningApplication?.processID,
+              let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID) as? [[String: Any]] else { return false }
+        var hasOverlay = false
+        for entry in entries {
+            guard let layer = entry[kCGWindowLayer as String] as? Int, layer >= 0,
+                  layer != CGWindowLevelForKey(.cursorWindow),
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let raw = entry[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  frame.contains(point) else { continue }
+            if (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.windowID {
+                if !hasOverlay { return true }
+                // Some system overlays cover the whole display in Core Graphics
+                // but accept input only in part of it. Ask macOS which app owns this point.
+                var element: AXUIElement?
+                var hitOwner: pid_t = 0
+                return AXUIElementCopyElementAtPosition(accessibility, Float(point.x), Float(point.y), &element) == .success
+                    && element.map { AXUIElementGetPid($0, &hitOwner) == .success && hitOwner == owner } == true
+            }
+            // Keep exact window ordering for normal windows and for the target app's own panels.
+            guard layer > CGWindowLevelForKey(.normalWindow),
+                  let overlayOwner = entry[kCGWindowOwnerPID as String] as? pid_t,
+                  overlayOwner != owner else { return false }
+            if layer == CGWindowLevelForKey(.dockWindow),
+               entry[kCGWindowName as String] as? String == "Dock",
+               NSRunningApplication(processIdentifier: overlayOwner)?.bundleIdentifier == "com.apple.dock",
+               isInsideWorkArea(ofDisplay: frame, point: point) { continue }
+            hasOverlay = true
         }
-        return (visible?[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID
+        return false
+    }
+
+    private func isInsideWorkArea(ofDisplay overlay: CGRect, point: CGPoint) -> Bool {
+        // Dock may publish a display-sized compositing surface. Keep treating
+        // its actual work-area edges and ordinary Dock windows as occlusions.
+        for screen in NSScreen.screens {
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  CGDisplayBounds(id.uint32Value) == overlay else { continue }
+            let screenFrame = screen.frame
+            let work = screen.visibleFrame
+            let quartzWorkArea = CGRect(x: overlay.minX + work.minX - screenFrame.minX,
+                y: overlay.minY + screenFrame.maxY - work.maxY, width: work.width, height: work.height)
+            return quartzWorkArea.insetBy(dx: 32, dy: 32).contains(point)
+        }
+        return false
     }
 
     func release() {

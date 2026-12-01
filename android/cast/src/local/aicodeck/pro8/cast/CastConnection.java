@@ -30,21 +30,23 @@ final class CastConnection {
     private static final String TAG = "AicoCast";
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
-        HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11;
+        HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12;
     private static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Surface surface;
     private final String token;
+    private final String reopenRequest;
     private final Listener listener;
     private volatile boolean closed;
     private volatile Socket socket;
     private volatile ArrayBlockingQueue<byte[]> touches;
     private final Thread worker = new Thread(this::run, "cast-receiver");
 
-    CastConnection(Context context, Surface surface, String token, Listener listener) {
+    CastConnection(Context context, Surface surface, String token, String reopenRequest, Listener listener) {
         this.context = context;
         this.surface = surface;
         this.token = token;
+        this.reopenRequest = reopenRequest;
         this.listener = listener;
     }
 
@@ -86,14 +88,22 @@ final class CastConnection {
                 next.connect(new InetSocketAddress("127.0.0.1", PORT), 1200);
                 next.setSoTimeout(5500);
                 next.setTcpNoDelay(true);
-                receive(next);
-                retryDelay = 700;
+                if (token == null) {
+                    write(new DataOutputStream(next.getOutputStream()), REOPEN,
+                        reopenRequest.getBytes(StandardCharsets.US_ASCII));
+                    // Keep the USB socket alive until the host reads and closes the request.
+                    next.setSoTimeout(3000);
+                    next.getInputStream().read();
+                } else {
+                    receive(next);
+                    retryDelay = 700;
+                }
             } catch (IOException | RuntimeException e) {
                 if (closed) return;
                 String reason = e.getClass().getSimpleName();
                 if (!reason.equals(lastFailure)) Log.d(TAG, "会话结束: " + e);
                 lastFailure = reason;
-                listener.waiting(this, "等待 Mac 有线投屏… 退出可重新配对");
+                listener.waiting(this, "等待 Mac 有线投屏…");
             } finally {
                 touches = null;
                 socket = null;
