@@ -62,3 +62,11 @@ android/launcher/build.sh music
 | [Mac 投屏应用](../mac/cast/build/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.3.0 |
 
 四个构建入口已在改名后的目录运行成功，三个 APK 的包名和版本已回读，Mac 应用签名与 ZIP 已校验。Mac 端需要重新获得录屏和辅助功能授权。新版接收端与新版 Mac 端配套。独立音乐仍为可选交付，桌面和投屏仍处于原型阶段。
+
+## 2026-12-01 · Aico Deck Cast Phase 0
+
+文档包已在本地 `dev/deck` 提交（`28557d0`），Phase 0 使用独立 Worktree `aico-deck-cast-p0` 和分支 `codex/cast-phase-0`。本轮重建 Aico Deck Cast 0.3.0/3 双端，新增接收包在 X08A 924 user 并行安装并回读一致。Mac 菜单栏主机由用户授予录屏和辅助功能权限。USB 免码启动、整屏、窗口切换、关窗提示、整屏注入手势、AudioTrack 播放与退出释放均有新版证据。当前 Mac 会话显示器上的窗口触控未收到回执，需在实体屏和无遮挡场景复查。
+
+现版 20/30 FPS 的 SurfaceFlinger 中位数为 20.00/30.00 FPS，接收进程中位 PSS 27.27/28.56 MiB。系统内屏模式为 47.12 Hz，60 FPS 两档重复断流，全分辨率档有解码队列积压证据，本机不建议推进正式 60 FPS。AOA EP0 `GET_PROTOCOL` 回包版本 2，USB ADB 保持在线。免 ADB 投屏仍为后续实验。
+
+Phase 1 门禁未满足。窗口触控、真实手指、物理拔插、光学延迟、音画偏移及 Launcher 共存须补验证。旧 Vibe APK 保留，Mac 主机已退出。完整证据、构建产物和现场操作见 [Phase 0 实测结果](acceptance/pro8-cast-next-phase-0-results.md)。

@@ -32,6 +32,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var testTimer: Timer?
     private var termSignal: DispatchSourceSignal?
     #if CAST_QA
+    private var testProfile: VideoMode?
     private var probeWindow: NSWindow?
     private var probeTarget: NSWindow?
     #endif
@@ -52,6 +53,18 @@ final class CastApp: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         rebuild()
+        #if CAST_QA
+        let profiles = CommandLine.arguments.filter { $0.hasPrefix("--test-profile=") }
+        if let profile = profiles.first {
+            guard profiles.count == 1, CommandLine.arguments.contains("--test-pattern"),
+                  !CommandLine.arguments.contains("--low"),
+                  let mode = VideoMode(testProfile: String(profile.dropFirst("--test-profile=".count))) else {
+                testFailure(CastError("使用 --test-pattern --test-profile=H0|H1|H2|H3|H4"))
+                return
+            }
+            testProfile = mode
+        }
+        #endif
         if CommandLine.arguments.contains("--test-pattern") {
             qaMode = "pattern"
             low = CommandLine.arguments.contains("--low")
@@ -362,8 +375,17 @@ final class CastApp: NSObject, NSApplicationDelegate {
                     selected = devices.first
                 }
                 current = source
+                let defaultMode = VideoMode(size: source.size, low: low)
+                #if CAST_QA
+                let mode = testProfile ?? defaultMode
+                if qaMode == "pattern" {
+                    print("TEST_MODE \(mode.width)x\(mode.height)@\(mode.fps) target_bps=\(mode.bitrate)")
+                }
+                #else
+                let mode = defaultMode
+                #endif
                 let host = CastHost(adb: adb, device: selected, source: source,
-                    mode: VideoMode(size: source.size, low: low),
+                    mode: mode,
                     allowControl: qaMode != "pattern" && canControl(prompt: true),
                     update: { [weak self] status in
                         DispatchQueue.main.async {

@@ -63,6 +63,26 @@ struct VideoMode {
         fps = low ? 20 : 30
         bitrate = low ? 3_000_000 : 6_000_000
     }
+
+    #if CAST_QA
+    init?(testProfile: String) {
+        switch testProfile {
+        case "H0": self.init(size: CGSize(width: 1280, height: 800), low: true)
+        case "H1": self.init(size: CGSize(width: 1280, height: 800), low: false)
+        case "H2": self.init(width: 960, height: 600, fps: 60, bitrate: 8_000_000)
+        case "H3": self.init(width: 1280, height: 800, fps: 60, bitrate: 12_000_000)
+        case "H4": self.init(width: 1280, height: 800, fps: 60, bitrate: 16_000_000)
+        default: return nil
+        }
+    }
+
+    private init(width: Int, height: Int, fps: Int, bitrate: Int) {
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.bitrate = bitrate
+    }
+    #endif
 }
 
 final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -80,6 +100,13 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var waitingForFrame = false
     private var forceSync = true
     private var frameIndex: Int64 = 0
+    #if CAST_QA
+    private var patternStatsAt = ProcessInfo.processInfo.systemUptime
+    private var patternGenerated: Int64 = 0
+    private var patternEncoded = 0
+    private var patternAccepted = 0
+    private var patternBytes = 0
+    #endif
     private var stopped = false
     private let generation: UInt64
 
@@ -282,6 +309,15 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                     do {
                         let output = try Self.packet(sample)
                         self.forceSync = !host.submit(output, generation: self.generation)
+                        #if CAST_QA
+                        if case .pattern = self.source {
+                            self.patternEncoded += 1
+                            if !self.forceSync {
+                                self.patternAccepted += 1
+                                self.patternBytes += output.bytes.count
+                            }
+                        }
+                        #endif
                     } catch {
                         host.captureFailed(error, generation: self.generation)
                     }
@@ -363,10 +399,37 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                 let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt32.self)
                 let color = colors[y * colors.count / mode.height]
                 for x in 0..<mode.width { row[x] = abs(x - bar) < 24 ? 0xffffffff : color }
+                #if CAST_QA
+                // A white guard block followed by a 16-bit frame counter, most significant bit first.
+                if (24..<56).contains(y) {
+                    let blockWidth = mode.width / 20
+                    for block in 0...16 {
+                        let on = block == 0 || (frameIndex & (1 << (16 - block))) != 0
+                        let start = (block + 1) * blockWidth
+                        for x in start..<(start + blockWidth - 4) {
+                            row[x] = on ? 0xffffffff : 0xff000000
+                        }
+                    }
+                }
+                #endif
             }
         }
         CVPixelBufferUnlockBaseAddress(image, [])
         encode(image, at: CMTime(value: frameIndex, timescale: Int32(mode.fps)))
         frameIndex += 1
+        #if CAST_QA
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - patternStatsAt
+        if elapsed >= 10 {
+            print("TEST_PATTERN ms=\(Int(elapsed * 1000)) generated=\(frameIndex - patternGenerated) " +
+                  "encoded=\(patternEncoded) accepted=\(patternAccepted) avc_bytes=\(patternBytes)")
+            fflush(stdout)
+            patternStatsAt = now
+            patternGenerated = frameIndex
+            patternEncoded = 0
+            patternAccepted = 0
+            patternBytes = 0
+        }
+        #endif
     }
 }
