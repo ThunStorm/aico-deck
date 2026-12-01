@@ -1,5 +1,5 @@
 /* Adapted from HomeView Pro8 v0.1.5. See THIRD_PARTY.md and licenses. */
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.os.Build;
 import android.os.Process;
@@ -9,7 +9,7 @@ import org.json.JSONObject;
 
 /** USB shell entry. Uses shell's existing SET_KEYBOARD_LAYOUT grant, never grants it to the app. */
 public final class PowerKeyShell {
-    static final String LAYOUT="local.vibeconsole.pro8/local.vibeconsole.pro8.PowerKeyboardLayouts/pro8_power";
+    static final String LAYOUT="local.aicodeck.pro8/local.aicodeck.pro8.PowerKeyboardLayouts/pro8_power";
     private static Class<?> managerType,identifierType;
     private static Object manager,identifier;
     private static Object invoke(String name,Class<?>[] types,Object... args)throws Exception {
@@ -46,7 +46,7 @@ public final class PowerKeyShell {
             reply.put("enabled_before",new JSONArray(enabled==null?new String[0]:enabled));
             if(args[0].equals("apply")){
                 Object layout=invoke("getKeyboardLayout",new Class<?>[]{String.class},LAYOUT);
-                if(layout==null)throw new IllegalStateException("Vibe 按键布局尚未注册，请重试");
+                if(layout==null)throw new IllegalStateException("Aico Deck 按键布局尚未注册，请重试");
                 invoke("setCurrentKeyboardLayoutForInputDevice",new Class<?>[]{identifierType,String.class},identifier,LAYOUT);
             } else if(args[0].equals("restore")&&args.length==3&&(args[2].equals("keep")||args[2].equals("remove"))){
                 // Only remove our own overlay; never replace another layout selected afterwards.

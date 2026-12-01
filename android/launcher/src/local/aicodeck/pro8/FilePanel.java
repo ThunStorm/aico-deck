@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 
 import static android.provider.DocumentsContract.Document.*;
-import static local.vibeconsole.pro8.LauncherStyle.*;
+import static local.aicodeck.pro8.LauncherStyle.*;
 
 final class FilePanel {
     private static final int CHOOSE_DIRECTORY = 10;

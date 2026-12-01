@@ -2,7 +2,7 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
-## 可用产物
+## 2026-11-30 历史产物
 
 | 开发签名 APK | 标识 | 字节 | SHA-256 |
 |---|---|---:|---|
@@ -16,7 +16,7 @@ android/launcher/build.sh launcher
 android/launcher/build.sh music
 ```
 
-脚本支持 `JAVA_HOME`、`ANDROID_SDK_ROOT` 和 `VIBE_SIGNING_KEY`。本地默认开发签名在 build 目录；已有安装需用相同签名升级，保留这份密钥。源码复用在 [MusicPane](../android/launcher/src/local/vibeconsole/pro8/MusicPane.java)，独立入口在 [MusicActivity](../android/launcher/src/local/vibeconsole/pro8/MusicActivity.java)。用户已取消共享会话要求，两个包各自登录，各自保存队列和进度。
+脚本支持 `JAVA_HOME`、`ANDROID_SDK_ROOT` 和 `VIBE_SIGNING_KEY`。本地默认开发签名在 build 目录；已有安装需用相同签名升级，保留这份密钥。源码复用在 [MusicPane](../android/launcher/src/local/aicodeck/pro8/MusicPane.java)，独立入口在 [MusicActivity](../android/launcher/src/local/aicodeck/pro8/MusicActivity.java)。用户已取消共享会话要求，两个包各自登录，各自保存队列和进度。
 
 ## 工作包状态
 
@@ -49,3 +49,16 @@ android/launcher/build.sh music
 ## 2026-12-01 · 项目整理
 
 项目名调整为 Aico Deck，本地 Git 分支为 `dev/deck`，远端为 `https://github.com/ThunStorm/aico-deck.git`。既有 Vibe 产品名、Android 包名和签名保持原状以支持覆盖升级。固件、第三方安装包、本机开发签名及构建输出保留在本地，不进入仓库。历史产物链接适用于已有本机产物，干净检出按构建入口生成；升级设备时必须使用原签名。
+
+## 2026-12-01 · Aico Deck 重命名构建
+
+项目目录现为 `aico-deck`。本次改名后的包使用新身份，历史 Vibe 安装、账号、排序和测试证据仍对应旧包。新版本尚未安装或进行真机验收。两套应用的数据各自保存，旧版的验收结果不可直接套用于新版。
+
+| 新产物 | 应用标识与版本 |
+|---|---|
+| [Aico Deck 桌面](../android/launcher/build/aico-deck-pro8.apk) | `local.aicodeck.pro8`，0.2.0，versionCode 11 |
+| [Aico 音乐](../android/launcher/build/aico-music-pro8.apk) | `local.aicodeck.pro8.music`，0.2.0，versionCode 3 |
+| [Aico Deck 投屏](../android/cast/build/aico-cast-pro8.apk) | `local.aicodeck.pro8.cast`，0.3.0，versionCode 3 |
+| [Mac 投屏应用](../mac/cast/build/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.3.0 |
+
+四个构建入口已在改名后的目录运行成功，三个 APK 的包名和版本已回读，Mac 应用签名与 ZIP 已校验。Mac 端需要重新获得录屏和辅助功能授权。新版接收端与新版 Mac 端配套。独立音乐仍为可选交付，桌面和投屏仍处于原型阶段。

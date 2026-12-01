@@ -190,10 +190,10 @@ final class CastHost: @unchecked Sendable {
             guard launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch else { return }
             nextLaunch = ProcessInfo.processInfo.systemUptime + 4
             let result = try adb.run(["-t", device.transport, "shell", "am", "start", "--activity-single-top", "-n",
-                "local.vibeconsole.pro8.cast/.UsbStart", "--es", "token", token])
+                "local.aicodeck.pro8.cast/.UsbStart", "--es", "token", token])
             guard !result.localizedCaseInsensitiveContains("error"),
                   !result.localizedCaseInsensitiveContains("exception") else {
-                report("Pro 8 需安装 Vibe 投屏 0.2 或更新版本")
+                report("Pro 8 需安装 Aico Deck 投屏 0.3 或更新版本")
                 return
             }
             launchedDevice = device

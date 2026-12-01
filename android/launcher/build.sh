@@ -11,8 +11,8 @@ java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
 out="$PWD/build"
 product=${1:-launcher}
 case "$product" in
-    launcher) manifest=AndroidManifest.xml; apk=vibe-console-pro8.apk ;;
-    music) manifest=AndroidManifest.music.xml; apk=vibe-music-pro8.apk ;;
+    launcher) manifest=AndroidManifest.xml; apk=aico-deck-pro8.apk ;;
+    music) manifest=AndroidManifest.music.xml; apk=aico-music-pro8.apk ;;
     *) printf 'Usage: %s [launcher|music]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
@@ -23,7 +23,7 @@ test "$(shasum -a 256 "$qr" | cut -d " " -f 1)" = 8d8064c1636fdaef7189dd9055c7d5
 if [ "$product" = music ]; then
     find "$PWD/src/dev" -name '*.java' > "$work/sources"
     for name in MusicActivity MusicPane MusicPlaybackService LauncherStyle; do
-        printf '%s\n' "$PWD/src/local/vibeconsole/pro8/$name.java" >> "$work/sources"
+        printf '%s\n' "$PWD/src/local/aicodeck/pro8/$name.java" >> "$work/sources"
     done
 else
     find "$PWD/src" -name '*.java' ! -name 'MusicActivity.java' > "$work/sources"
@@ -48,7 +48,7 @@ if [ ! -f "$key" ]; then
         exit 1
     fi
     "${java_bin}keytool" -genkeypair -keystore "$key" -storepass android -keypass android \
-        -alias vibe-dev -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Vibe Console development'
+        -alias vibe-dev -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Aico Deck development'
 fi
 if [ -n "${VIBE_SIGNING_KEY:-}" ]; then
     "$tools/apksigner" sign --ks "$key" --out "$out/$apk" "$work/aligned.apk"

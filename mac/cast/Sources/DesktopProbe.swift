@@ -43,7 +43,7 @@ final class DesktopProbe: NSView {
                               defer: false, screen: screen)
         window.setFrame(frame, display: false)
         window.level = .normal
-        window.title = "Vibe QA Source"
+        window.title = "Aico Deck QA Source"
         window.contentView = DesktopProbe(frame: CGRect(origin: .zero, size: frame.size))
         NSApp.activate(ignoringOtherApps: true)
         window.orderFrontRegardless()

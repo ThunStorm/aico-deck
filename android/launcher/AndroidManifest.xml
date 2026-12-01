@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.vibeconsole.pro8"
-    android:versionCode="10" android:versionName="0.1.9">
+    package="local.aicodeck.pro8"
+    android:versionCode="11" android:versionName="0.2.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <application android:label="Vibe Console" android:allowBackup="false"
+    <application android:label="Aico Deck" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
             android:screenOrientation="landscape" android:launchMode="singleTask">
@@ -27,7 +27,7 @@
                 android:resource="@xml/keyboard_layouts" />
         </receiver>
         <receiver android:name=".ScreenLockAdmin" android:exported="true"
-            android:label="Vibe Console 双击熄屏" android:permission="android.permission.BIND_DEVICE_ADMIN">
+            android:label="Aico Deck 双击熄屏" android:permission="android.permission.BIND_DEVICE_ADMIN">
             <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED" /></intent-filter>
             <meta-data android:name="android.app.device_admin" android:resource="@xml/screen_lock_admin" />
         </receiver>

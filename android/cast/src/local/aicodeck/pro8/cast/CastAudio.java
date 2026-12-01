@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8.cast;
+package local.aicodeck.pro8.cast;
 
 import android.content.Context;
 import android.media.AudioAttributes;
@@ -79,7 +79,7 @@ final class CastAudio {
                         .setBufferSizeInBytes(Math.max(bytes, RATE * 4 / 15))
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
-                    Log.i("VibeCast", "音频 AudioTrack PCM 48000 Hz 双声道，帧缓冲 " + track.getBufferSizeInFrames());
+                    Log.i("AicoCast", "音频 AudioTrack PCM 48000 Hz 双声道，帧缓冲 " + track.getBufferSizeInFrames());
                 }
                 if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) track.play();
                 int offset = 0;
@@ -93,7 +93,7 @@ final class CastAudio {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
-            Log.w("VibeCast", "音频输出失败", e);
+            Log.w("AicoCast", "音频输出失败", e);
         } finally {
             if (track != null) track.release();
             if (requested) manager.abandonAudioFocusRequest(focus);

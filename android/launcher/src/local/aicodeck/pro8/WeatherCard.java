@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -21,7 +21,7 @@ import java.util.Date;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
-import static local.vibeconsole.pro8.LauncherStyle.*;
+import static local.aicodeck.pro8.LauncherStyle.*;
 
 final class WeatherCard {
     private static final long FRESH_FOR = TimeUnit.MINUTES.toMillis(30);

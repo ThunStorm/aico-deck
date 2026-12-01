@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.net.Uri;
 import java.io.IOException;

@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.vibeconsole.pro8.music"
-    android:versionCode="2" android:versionName="0.1.1">
+    package="local.aicodeck.pro8.music"
+    android:versionCode="3" android:versionName="0.2.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <application android:label="Vibe 音乐" android:allowBackup="false"
+    <application android:label="Aico 音乐" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name="local.vibeconsole.pro8.MusicActivity" android:exported="true"
+        <activity android:name="local.aicodeck.pro8.MusicActivity" android:exported="true"
             android:screenOrientation="landscape" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name="local.vibeconsole.pro8.MusicPlaybackService" android:exported="false"
+        <service android:name="local.aicodeck.pro8.MusicPlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

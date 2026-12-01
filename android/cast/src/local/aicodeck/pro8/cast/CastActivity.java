@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8.cast;
+package local.aicodeck.pro8.cast;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -54,7 +54,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         panel.setBackgroundColor(0xff141821);
         root.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         TextView title = new TextView(this);
-        title.setText("Vibe 有线投屏");
+        title.setText("Aico Deck 有线投屏");
         title.setTextSize(30);
         panel.addView(title);
         status = new TextView(this);
@@ -111,7 +111,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         if (session != null) return;
-        showWaiting(token == null ? "连接 USB，并在 Mac 打开 Vibe 投屏" : "正在连接 Mac…");
+        showWaiting(token == null ? "连接 USB，并在 Mac 打开 Aico Deck 投屏" : "正在连接 Mac…");
         startIfReady();
     }
 

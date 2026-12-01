@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.Activity;
 import android.app.ActivityManager;
@@ -41,7 +41,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import static local.vibeconsole.pro8.LauncherStyle.*;
+import static local.aicodeck.pro8.LauncherStyle.*;
 
 public final class MainActivity extends Activity {
     private static final String[] DEFAULT_TABS = {"home", "music", "mijia", "files", "settings", "apps"};
@@ -695,7 +695,7 @@ public final class MainActivity extends Activity {
             }
         }
         cached.removeAll(active);
-        cached.removeAll(Arrays.asList(getPackageName(), MICO, HOMEVIEW, "local.vibeconsole.pro8.music"));
+        cached.removeAll(Arrays.asList(getPackageName(), MICO, HOMEVIEW, "local.aicodeck.pro8.music"));
         int requested = 0;
         for (String pkg : cached) {
             try {

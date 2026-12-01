@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.AlertDialog;
 import android.app.admin.DevicePolicyManager;
@@ -92,7 +92,7 @@ final class BackButton extends BroadcastReceiver {
             if (option == 0) {
                 packages.setComponentEnabledSetting(entry, candidate ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                         : PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-                activity.toast(candidate ? "候选入口已关闭" : "可在系统设置选择 Vibe 桌面");
+                activity.toast(candidate ? "候选入口已关闭" : "可在系统设置选择 Aico Deck 桌面");
             } else if (option == 1) {
                 activity.startExternal(new Intent(Settings.ACTION_HOME_SETTINGS), "系统未提供默认桌面设置");
             } else {
@@ -104,7 +104,7 @@ final class BackButton extends BroadcastReceiver {
     private void showScreenLock() {
         boolean enabled = admin.isAdminActive(receiver);
         new AlertDialog.Builder(activity).setTitle("背键双击熄屏")
-                .setMessage(enabled ? "系统锁屏权限已开启。" : "允许 Vibe Console 在检测到双击后关闭屏幕。")
+                .setMessage(enabled ? "系统锁屏权限已开启。" : "允许 Aico Deck 在检测到双击后关闭屏幕。")
                 .setNegativeButton("返回", null)
                 .setPositiveButton(enabled ? "关闭双击熄屏" : "启用双击熄屏", (dialog, option) -> {
                     if (enabled) {

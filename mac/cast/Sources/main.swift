@@ -42,7 +42,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         term.setEventHandler { NSApp.terminate(nil) }
         term.resume()
         termSignal = term
-        bar.button?.title = "Vibe 投屏"
+        bar.button?.title = "Aico Deck 投屏"
         bar.menu = menu
         menu.autoenablesItems = false
         let dnc = DistributedNotificationCenter.default()
@@ -91,7 +91,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
             add("低负载画质（20 fps）", #selector(toggleQuality)).state = low ? .on : .off
         }
         menu.addItem(.separator())
-        add("退出 Vibe 投屏", #selector(quit))
+        add("退出 Aico Deck 投屏", #selector(quit))
     }
 
     @discardableResult
@@ -141,7 +141,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     private func canCapture() -> Bool {
         if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() { return true }
-        alert("请授权屏幕录制", "在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Vibe Cast，再重新打开应用。")
+        alert("请授权屏幕录制", "在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Aico Deck Cast，再重新打开应用。")
         return false
     }
 
@@ -175,7 +175,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
         let physicalPrimary = CGMainDisplayID()
         var id: CGDirectDisplayID = 0
-        guard let display = VibeCreateVirtualDisplay("Vibe Pro 8", &id) else {
+        guard let display = AicoCreateVirtualDisplay("Aico Deck Pro 8", &id) else {
             if qaMode != nil { testFailure(CastError("无法创建扩展屏")); return }
             alert("无法创建扩展屏", "此 macOS 未能创建虚拟显示器，可从菜单继续使用完整桌面镜像。")
             return
@@ -392,7 +392,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 self.host = host
                 try host.start()
                 working = false
-                message = "Vibe 投屏已就绪，等待 Pro 8"
+                message = "Aico Deck 投屏已就绪，等待 Pro 8"
                 rebuild()
                 if qaMode != nil {
                     print("TEST_READY")

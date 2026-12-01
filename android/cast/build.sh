@@ -25,11 +25,11 @@ if [ -n "${VIBE_SIGNING_KEY:-}" ]; then
 else
     if [ ! -f "$key" ]; then
         "${java_bin}keytool" -genkeypair -keystore "$key" -storepass android -keypass android \
-            -alias vibe-dev -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Vibe Cast development'
+            -alias vibe-dev -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Aico Deck Cast development'
     fi
     "$tools/apksigner" sign --ks "$key" --ks-key-alias vibe-dev --ks-pass pass:android \
         --out "$work/signed.apk" "$work/aligned.apk"
 fi
 "$tools/apksigner" verify --min-sdk-version 28 "$work/signed.apk"
-mv "$work/signed.apk" "$out/vibe-cast-pro8.apk"
-ls -l "$out/vibe-cast-pro8.apk"
+mv "$work/signed.apk" "$out/aico-cast-pro8.apk"
+ls -l "$out/aico-cast-pro8.apk"

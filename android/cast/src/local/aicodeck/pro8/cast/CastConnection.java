@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8.cast;
+package local.aicodeck.pro8.cast;
 
 import android.content.Context;
 import android.media.MediaCodec;
@@ -27,7 +27,7 @@ final class CastConnection {
         void video(CastConnection from, int width, int height, boolean control);
     }
 
-    private static final String TAG = "VibeCast";
+    private static final String TAG = "AicoCast";
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11;

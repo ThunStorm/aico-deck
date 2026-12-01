@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -48,7 +48,7 @@ public final class MicoReturnService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_revert)
-                .setContentTitle("返回 Vibe 桌面")
+                .setContentTitle("返回 Aico Deck 桌面")
                 .setContentIntent(returnIntent)
                 .setOngoing(true)
                 .setShowWhen(false)

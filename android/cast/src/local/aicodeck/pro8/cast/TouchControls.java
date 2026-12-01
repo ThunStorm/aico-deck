@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8.cast;
+package local.aicodeck.pro8.cast;
 
 import android.os.Handler;
 import android.os.Looper;

@@ -1,4 +1,4 @@
-package local.vibeconsole.pro8;
+package local.aicodeck.pro8;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -12,7 +12,7 @@ import android.os.PowerManager;
 
 /** Keeps the embedded player available while its WebView is actively producing audio. */
 public final class MusicPlaybackService extends Service {
-    static final String ACTION_OPEN_MUSIC = "local.vibeconsole.pro8.OPEN_MUSIC";
+    static final String ACTION_OPEN_MUSIC = "local.aicodeck.pro8.OPEN_MUSIC";
     private static final String CHANNEL = "vibe-music-playback";
     private static final int NOTIFICATION_ID = 27;
 
@@ -43,7 +43,7 @@ public final class MusicPlaybackService extends Service {
         running = this;
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(
-                CHANNEL, "Vibe 音乐播放", NotificationManager.IMPORTANCE_LOW));
+                CHANNEL, "Aico 音乐播放", NotificationManager.IMPORTANCE_LOW));
         playbackLock = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName() + ":MusicPlayback");
         playbackLock.setReferenceCounted(false);
@@ -52,7 +52,7 @@ public final class MusicPlaybackService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         Notification.Builder notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle("Vibe 音乐正在播放")
+                .setContentTitle("Aico 音乐正在播放")
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setShowWhen(false)
                 .setOngoing(true);

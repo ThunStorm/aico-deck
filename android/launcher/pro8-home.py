@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-PACKAGE = "local.vibeconsole.pro8"
+PACKAGE = "local.aicodeck.pro8"
 ENTRY = PACKAGE + "/.HomeEntry"
 LAYOUT = PACKAGE + "/" + PACKAGE + ".PowerKeyboardLayouts/pro8_power"
 RESOLVER = "android/com.android.internal.app.ResolverActivity"
@@ -25,7 +25,7 @@ def shell(*args):
 def input_state(*args):
     package_path = shell("pm", "path", PACKAGE)
     if not package_path.startswith("package:"):
-        raise RuntimeError("请先安装 Vibe Console APK")
+        raise RuntimeError("请先安装 Aico Deck APK")
     apk = package_path.splitlines()[0].removeprefix("package:")
     process = subprocess.run(
         ["adb", "-d", "shell", "env", "CLASSPATH=" + apk, "app_process", "/system/bin",
@@ -71,7 +71,7 @@ def home_candidate():
 def install_home():
     shell("cmd", "package", "set-home-activity", "--user", "0", ENTRY)
     if not is_vibe(default_home()):
-        raise RuntimeError("系统未将 Vibe 选为默认 HOME")
+        raise RuntimeError("系统未将 Aico Deck 选为默认 HOME")
 
 
 def restore(record, serial):
@@ -104,7 +104,7 @@ def restore(record, serial):
         raise RuntimeError("原默认桌面未恢复，请核对系统设置")
     print("已恢复原默认桌面和按键布局")
     if home_candidate():
-        print("可在 Vibe 长按「设置」关闭候选桌面入口")
+        print("可在 Aico Deck 长按「设置」关闭候选桌面入口")
 
 
 def main():
@@ -127,7 +127,7 @@ def main():
 
     if options.action == "stage":
         if is_vibe(home) or keys["current"] == LAYOUT or home_candidate():
-            raise RuntimeError("备份前请恢复原桌面并关闭 Vibe 候选入口")
+            raise RuntimeError("备份前请恢复原桌面并关闭 Aico Deck 候选入口")
         record = {
             "schema": 1, "serial": serial, "descriptor": keys["descriptor"], "home": home,
             "layout": keys["current"], "vibe_layout_enabled": LAYOUT in keys["enabled_before"],
@@ -136,7 +136,7 @@ def main():
         with options.state.open("x", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False, indent=2)
         print("恢复记录：", options.state)
-        print("请在 Vibe 长按「设置」并启用候选桌面入口")
+        print("请在 Aico Deck 长按「设置」并启用候选桌面入口")
         return
 
     record = json.loads(options.state.read_text())
@@ -144,7 +144,7 @@ def main():
             or record.get("descriptor") != keys["descriptor"] or record.get("layout") != keys["current"]):
         raise RuntimeError("备份与当前设备不匹配，或按键配置已发生变化")
     if home not in {record.get("home"), RESOLVER, None} or not home_candidate():
-        raise RuntimeError("请确认已启用 Vibe 候选入口，原默认桌面选择没有被其他操作改动")
+        raise RuntimeError("请确认已启用 Aico Deck 候选入口，原默认桌面选择没有被其他操作改动")
     try:
         checked = input_state("apply")
         if checked["current"] != LAYOUT:
@@ -156,7 +156,7 @@ def main():
         else:
             raise RuntimeError("输入系统未加载 PMIC 覆盖")
         install_home()
-        print("已启用 Vibe 默认桌面和 PMIC HOME 映射")
+        print("已启用 Aico Deck 默认桌面和 PMIC HOME 映射")
     except Exception:
         restore(record, serial)
         raise

@@ -12,7 +12,7 @@
 - (BOOL)applySettings:(NSObject *)settings;
 @end
 
-NSObject *VibeCreateVirtualDisplay(NSString *name, CGDirectDisplayID *displayID) {
+NSObject *AicoCreateVirtualDisplay(NSString *name, CGDirectDisplayID *displayID) {
     Class displayClass = NSClassFromString(@"CGVirtualDisplay");
     Class descriptorClass = NSClassFromString(@"CGVirtualDisplayDescriptor");
     Class settingsClass = NSClassFromString(@"CGVirtualDisplaySettings");
