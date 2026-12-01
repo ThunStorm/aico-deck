@@ -93,6 +93,12 @@ Phase 2 以 Phase 1 已集成、双端协议冻结、T00 及 T02–T06/T30/T31 �
 
 当前以 0.3.3 候选继续验收。仍待独立锁屏与单独销毁 Surface、拖拽期间动态撤销权限、无 DUMP 进程的阴性 Activity 启动，以及现场同拍延迟和音画偏移的量化证据。Phase 2 启动依赖这些门禁收尾、双端协议冻结、Phase 1 审核与集成。真实授权已恢复，Cast 继续使用原固定路径。
 
+### 2026-12-02 · Build 安装交付与同签名更新验证
+
+当前本机固定运行位置迁移至主工作树 `aico-deck/Build/Aico Deck Cast.app`。新 Mac 包用 `3effdef` 对应源码按原构建入口重建，使用经验证的本机 Apple Development 签名，保留 Bundle ID `local.aicodeck.mac.cast` 和 Team `GF3CW7827F`；Android 继续使用本报告的同一已验 APK。Mac 正式 ZIP 为 163,068 B · SHA-256 `1d07ecbf3811a9f0b3e81783e2d68f3dae70aba36281956c1703bea092038dac`，较原 ad hoc 同版 ZIP 增加 622 B。两版真实硬件回归的版本和产物签名在相应段落保留。
+
+首次迁移签名后用户手动授予两项系统权限。随后同路径按 0.3.3/6 → 0.3.3/6.1 → 0.3.3/6 覆盖重开。6.1 为本地验证副本，只改变构建号后重新用同一身份签名，两个 CDHash 不同，指定签名要求双向匹配。三次均在 X08A 上验证真实画面和系统试音 `AudioTrack`，并由 Cocoa 测试窗收到点击 down/up。覆盖与恢复过程无需重新授权。最后 `Build` 运行原版 0.3.3/6，并留配套 Mac ZIP 与 APK。六份冗余安装副本已移入废纸篓，阶段证据和回退包保留。测试结果见本地 `build-signed-update-result.txt`；该验证完成本机安装迁移，Phase 2 产品门禁仍以上段余项和集成为准。
+
 ## 2026-12-02 · Phase 0 最新交付与 Phase 1 启动门禁
 
 **Phase 0 核心阻塞修复已验收，集成待批准。** Phase 0 分支头为 `414c06df746f949876c97c76c3dc4e9369cd6f09`。双端最新源码为 `02162f955b1fcf7f25f8d814be626b77ef597887`，其后两笔只更新交接和工程规则。`git fetch origin` 成功，本地 `dev/deck` 为 `28557d0`，`origin/dev/deck` 为 `3e6612c`。本地集成引用是 Phase 0 的祖先，历史可快进，但两处引用均未包含最新双端源码。根工作树原有两份未提交审计文档，Phase 0 工作树干净。Phase 1 分支及路径空闲，创建依赖获批后实际集成的提交。

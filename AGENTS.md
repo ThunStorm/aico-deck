@@ -18,6 +18,7 @@
 - **保持一个日常启动入口。** 复用本机已授权的 Mac 应用路径，当前路径见 [CURRENT_HANDOFF.md](docs/CURRENT_HANDOFF.md)。需要换包时先构建并校验，再正常退出该实例、在同一路径替换并重开。版本 ZIP 和 QA 产物可放单独目录归档，日常真机回归沿用固定入口。
 - **按改动范围替换产物。** 仅修改 Pro 8 且协议兼容时，仅构建和更新接收 APK，继续使用已授权的 Mac 主机。Mac 改动先完成编译和可用的合成源测试，再按真实录屏、系统音频、触控等验收需要集中替换 Mac 包。
 - **保持签名身份。** 有有效的 Apple Development 或 Developer ID Application 身份时，使用构建脚本的 `VIBE_MAC_SIGN_IDENTITY`，保持 Bundle ID，并在覆盖前核对新包满足已安装应用的指定签名要求。首次迁移到固定安装目录或切换签名身份时由用户手动授权，随后用两个内容不同的构建验证录屏、系统音频及辅助功能是否继承。使用 ad hoc 签名时记录实际授权结果；固定路径无法保证跨版本继承。
+- **本机 Cast 日常更新。** 主工作树 `aico-deck/Build/Aico Deck Cast.app` 是固定运行位置。所有开发 Worktree 先构建到隔离目录，通过 `VIBE_MAC_SIGN_IDENTITY` 指定本机验证过的 Apple Development 签名，保持 `local.aicodeck.mac.cast` 与同一 Team。严格验签并确认新包满足旧包的指定签名要求后，再退出旧版、在 `Build` 原位覆盖并重开，复核录屏、系统音频及辅助功能。签名验证失败就保留现有包。`Build` 只保留当期 App、Mac ZIP 与配套 APK，带验收证据的原件与可用回退件保留在对应阶段。实际证明见 [CURRENT_HANDOFF.md](docs/CURRENT_HANDOFF.md)。
 
 ## 让低配设备用得流畅
 
