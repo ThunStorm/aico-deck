@@ -2,6 +2,10 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-02 · Phase 3 X08A 授权接续
+
+X08A 924 重获 ADB 权限后，0.4.1 双端已完成真机各三轮实显对照，标准档实显中位数维持 30.00 FPS，接收 PSS 增加 0.33 MiB。924 搜狗电视输入法首次进入的焦点时序问题已修复为接收端 0.4.2/10，Mac 固定入口现也运行同签名 0.4.2/10，并修复窗口中心覆盖时提前释放拖拽。X08A 安装回拉匹配，设备上从菜单一次唤出搜狗键盘、实际点选「你好」并回读真实 Cocoa 文本。最终双端同机三轮实显中位数 30.00 FPS，Android PSS 27.57 MiB。30 轮显式重进通过，最长释放视频层 2.042 秒，有声锁屏后三条媒体资源均在 1.409 秒内释放。用户五次实体拔插的旧计时误读重连前帧，重连事件有日志，首帧耗时待重测。现场用例和下一阶段门禁继续见 [Phase 3 验收记录](acceptance/pro8-cast-next-phase-3-results.md#adb-恢复后的-x08a-924-验收)。
+
 ## 2026-12-02 · Aico Deck Cast Phase 3 候选 0.4.1/9
 
 核对本地 `dev/deck` 的实际集成提交 `7f8e339`、Phase 2 两端源码、固定 `Build` 有签名产物及 X08A 回读后，从该提交建立 `codex/cast-phase-3` 和 `aico-deck-cast-p3`。候选完成三种鼠标模式、锁定拖拽、虚拟键盘、IME、剪贴板和 VC2 可选能力。Mac 正式签名候选在固定入口通过 Cocoa 键鼠回执及含中文、Emoji、组合字符、换行和长文本的精确回读，待真机验收期间固定入口已恢复 0.4.0。Android APK 49,579 B，Mac ZIP 181,771 B。[实施、回归、性能与产物](acceptance/pro8-cast-next-phase-3-results.md)
