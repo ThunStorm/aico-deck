@@ -289,8 +289,20 @@ final class CastInput {
     }
 
     func checkWindowFocus() {
-        if (dragPoint != nil || modifierMask != 0), case .window(let window) = source,
-           !windowTargetIsFocused(window) { release() }
+        guard case .window(let window) = source else { return }
+        if modifierMask != 0, !windowTargetIsFocused(window) {
+            release()
+            return
+        }
+        if let owner = dragOwner {
+            guard let expected = bounds(), NSWorkspace.shared.frontmostApplication?.processIdentifier == owner else {
+                release()
+                return
+            }
+            // Quartz already routed the press to this window. During a drag,
+            // the pointer and the window can move without changing that target.
+            if let focused = focusedBounds(for: owner), focused != expected { release() }
+        }
     }
 
     func focusChanged(to pid: pid_t) {

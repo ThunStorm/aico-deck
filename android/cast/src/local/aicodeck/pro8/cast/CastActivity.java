@@ -216,8 +216,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) immersive();
-        else if (touch != null) releaseInput();
+        if (focused) {
+            immersive();
+            if (composer && inputPanel != null) inputPanel.showPendingIme();
+        } else if (touch != null) releaseInput();
     }
 
     private void immersive() {

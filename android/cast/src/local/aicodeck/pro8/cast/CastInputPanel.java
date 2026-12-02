@@ -28,6 +28,7 @@ final class CastInputPanel extends LinearLayout {
     private LinearLayout keyboard, composer;
     private EditText editor;
     private int flags;
+    private boolean waitingForIme;
     private String pendingText;
 
     CastInputPanel(Activity activity, Actions actions) {
@@ -108,9 +109,17 @@ final class CastInputPanel extends LinearLayout {
             button(composer, "关闭", actions::close);
         }
         composer.setVisibility(VISIBLE);
+        waitingForIme = true;
+        showPendingIme();
+    }
+
+    void showPendingIme() {
+        if (!waitingForIme) return;
         editor.requestFocus();
         editor.post(() -> {
-            if (composer.isShown()) ime().showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+            if (waitingForIme && composer.isShown() && editor.hasWindowFocus() && editor.hasFocus()) {
+                waitingForIme = !ime().showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+            }
         });
     }
 
@@ -120,6 +129,7 @@ final class CastInputPanel extends LinearLayout {
     }
 
     void hidePanel() {
+        waitingForIme = false;
         pendingText = null;
         clearModifiers();
         if (keyboard != null) keyboard.setVisibility(GONE);
