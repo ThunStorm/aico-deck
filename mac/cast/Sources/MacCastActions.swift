@@ -62,7 +62,14 @@ struct MacLocalOutput {
 
 @MainActor
 final class MacCastActions {
-    private var previous: (window: AXUIElement, frame: CGRect)?
+    private struct WindowChange {
+        let window: AXUIElement
+        let frame: CGRect
+        let sourceKey: String
+        var minimized: Bool
+    }
+
+    private var previous: WindowChange?
 
     func clear() { previous = nil }
 
@@ -155,18 +162,23 @@ final class MacCastActions {
 
     func changeWindow(_ command: UInt8, source: CastSource, extensionID: CGDirectDisplayID?) -> Bool {
         if command == 10, let previous {
-            if case .window = source, focused(source: source, allowOtherScreen: false)?.0 != previous.window {
-                return false
-            }
             let window = previous.window
-            if (Self.attribute(window, kAXMinimizedAttribute) as? Bool) == true {
-                guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+            if previous.minimized {
+                // A minimized source cannot pass the on-screen focus check. Restore
+                // only the exact window kept by the earlier successful action.
+                guard !source.isWindow || source.key == previous.sourceKey,
+                      AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
                 else { return false }
+                _ = Self.setFrame(previous.frame, on: window)
                 self.previous = nil
                 return true
             }
             guard focused(source: source, allowOtherScreen: false)?.0 == window,
-                  Self.setFrame(previous.frame, on: window) else { return false }
+                  let currentFrame = Self.frame(window) else { return false }
+            guard Self.setFrame(previous.frame, on: window) else {
+                _ = Self.setFrame(currentFrame, on: window)
+                return false
+            }
             self.previous = nil
             return true
         }
@@ -201,7 +213,8 @@ final class MacCastActions {
                 return false
             }
         }
-        if previous?.window != window { previous = (window, frame) }
+        let original = previous?.window == window ? previous?.frame ?? frame : frame
+        previous = WindowChange(window: window, frame: original, sourceKey: source.key, minimized: command == 9)
         return true
     }
 

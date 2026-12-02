@@ -169,6 +169,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var statsAt = ProcessInfo.processInfo.systemUptime
     private var captured = 0
     private var completed = 0
+    private var unchanged = 0
     #if CAST_QA
     private var patternStatsAt = ProcessInfo.processInfo.systemUptime
     private var patternGenerated: Int64 = 0
@@ -280,9 +281,43 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         windowBlankSince = nil
         guard let image = sample.imageBuffer else { return }
         captured += 1
+        if let previous = lastImage, Self.samePixels(previous, image) {
+            unchanged += 1
+            return
+        }
         lastImage = image
         imagePending = true
         submitPending(at: sample.presentationTimeStamp)
+    }
+
+    private static func samePixels(_ previous: CVPixelBuffer, _ current: CVPixelBuffer) -> Bool {
+        // Compare the two 4:2:0 planes in place. The capture stream can deliver
+        // complete duplicate frames, and sampling a few pixels can miss text or cursor changes.
+        let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard CVPixelBufferGetPixelFormatType(previous) == format,
+              CVPixelBufferGetPixelFormatType(current) == format,
+              CVPixelBufferLockBaseAddress(previous, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(previous, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(current, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(current, .readOnly) }
+        for plane in 0..<2 {
+            guard let old = CVPixelBufferGetBaseAddressOfPlane(previous, plane),
+                  let new = CVPixelBufferGetBaseAddressOfPlane(current, plane) else { return false }
+            let width = CVPixelBufferGetWidthOfPlane(current, plane)
+            let height = CVPixelBufferGetHeightOfPlane(current, plane)
+            let oldStride = CVPixelBufferGetBytesPerRowOfPlane(previous, plane)
+            let newStride = CVPixelBufferGetBytesPerRowOfPlane(current, plane)
+            let bytes = width * (plane == 0 ? 1 : 2)
+            guard width == CVPixelBufferGetWidthOfPlane(previous, plane),
+                  height == CVPixelBufferGetHeightOfPlane(previous, plane),
+                  bytes <= oldStride, bytes <= newStride else { return false }
+            for row in 0..<height {
+                if memcmp(old.advanced(by: row * oldStride), new.advanced(by: row * newStride), bytes) != 0 {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private func refreshStaticFrame() {
@@ -472,10 +507,12 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         values["interval_ms"] = Int((now - statsAt) * 1000)
         values["captured"] = captured
         values["encoded"] = completed
+        values["unchanged_frames"] = unchanged
         host.reportHostSample(values, generation: generation)
         statsAt = now
         captured = 0
         completed = 0
+        unchanged = 0
     }
 
     struct Encoded {
