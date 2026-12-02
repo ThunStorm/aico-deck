@@ -485,6 +485,10 @@ final class CastHost: @unchecked Sendable {
         queue.sync { authenticated && generation == expected }
     }
 
+    func allowsInput(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected && mouse != nil }
+    }
+
     func takeTransportSample(generation: UInt64) -> [String: Int]? {
         queue.sync {
             guard authenticated, generation == self.generation else { return nil }

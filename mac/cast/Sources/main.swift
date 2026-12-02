@@ -365,8 +365,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
             install(current, reason: "该来源已失效")
             return
         }
-        if case .window(let window) = source, canControl(prompt: false),
-           let pid = window.owningApplication?.processID {
+        if case .window(let window) = source, host?.allowsInput(generation) == true,
+           canControl(prompt: false), let pid = window.owningApplication?.processID {
             NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         }
         startOrSwitch(source)
