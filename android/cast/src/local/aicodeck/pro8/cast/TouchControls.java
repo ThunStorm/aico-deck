@@ -10,6 +10,9 @@ final class TouchControls implements View.OnTouchListener {
     interface Sender { void send(int action, float x, float y, int dx, int dy); }
 
     static final int TAP = 1, RIGHT = 2, DOWN = 3, MOVE = 4, UP = 5, SCROLL = 6, CANCEL = 7;
+    static final int RELEASE_ALL = 8, REL_MOVE = 9, REL_TAP = 10, REL_RIGHT = 11,
+        REL_MIDDLE = 12, REL_DOUBLE = 13, REL_DOWN = 14, REL_UP = 15, REL_SCROLL = 16;
+    static final int DIRECT = 0, TRACKPAD = 1, MOUSE = 2;
     private static final int IDLE = 0, PENDING = 1, DRAG = 2, WHEEL = 3, CONSUMED = 4;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final CastViewport viewport;
@@ -18,7 +21,11 @@ final class TouchControls implements View.OnTouchListener {
     private final Runnable longPress;
 
     private boolean enabled;
-    private int mode;
+    private int mode, inputMode;
+    private float sensitivity = 1, wheelSpeed = 1;
+    private int wheelDirection = 1;
+    private boolean locked;
+    private float travelX, travelY, moveX, moveY;
     private float startX, startY, x, y, midpointX, midpointY, scrollX, scrollY;
 
     TouchControls(View view, CastViewport viewport, Sender sender) {
@@ -27,11 +34,30 @@ final class TouchControls implements View.OnTouchListener {
         slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         longPress = () -> {
             if (mode == PENDING && enabled) {
-                send(RIGHT, startX, startY);
+                if (inputMode == DIRECT) send(RIGHT, startX, startY);
+                if (inputMode == TRACKPAD) relative(REL_RIGHT, 0, 0);
                 mode = CONSUMED;
             }
         };
     }
+
+    void settings(int nextMode, float speed, float scrollSpeed, boolean reverse) {
+        reset(true);
+        inputMode = nextMode;
+        sensitivity = speed;
+        wheelSpeed = scrollSpeed;
+        wheelDirection = reverse ? -1 : 1;
+    }
+
+    boolean locked() { return locked; }
+
+    void mouseButton(int action) {
+        if (!enabled || inputMode != MOUSE) return;
+        if (action == REL_DOWN || action == REL_UP) locked = action == REL_DOWN;
+        relative(action, 0, 0);
+    }
+
+    private void relative(int action, int dx, int dy) { sender.send(action, 0, 0, dx, dy); }
 
     void setEnabled(boolean next) {
         if (enabled && !next) reset(true);
@@ -40,7 +66,11 @@ final class TouchControls implements View.OnTouchListener {
 
     void reset(boolean notify) {
         handler.removeCallbacks(longPress);
-        if (notify && mode == DRAG) send(CANCEL, x, y);
+        if (notify && mode == DRAG && inputMode == DIRECT) send(CANCEL, x, y);
+        if (locked) {
+            if (notify) relative(REL_UP, 0, 0);
+            locked = false;
+        }
         mode = IDLE;
     }
 
@@ -56,11 +86,12 @@ final class TouchControls implements View.OnTouchListener {
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                reset(true);
-                startX = x;
-                startY = y;
+                handler.removeCallbacks(longPress);
+                startX = moveX = x;
+                startY = moveY = y;
+                travelX = travelY = 0;
                 mode = PENDING;
-                handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                if (inputMode != MOUSE) handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (mode == IDLE || mode == CONSUMED) break;
@@ -69,7 +100,12 @@ final class TouchControls implements View.OnTouchListener {
                     mode = CONSUMED;
                     break;
                 }
+                boolean wasLocked = locked;
                 reset(true);
+                if (wasLocked) {
+                    mode = CONSUMED;
+                    break;
+                }
                 mode = WHEEL;
                 midpointX = (event.getX(0) + event.getX(1)) / 2;
                 midpointY = (event.getY(0) + event.getY(1)) / 2;
@@ -78,18 +114,32 @@ final class TouchControls implements View.OnTouchListener {
             case MotionEvent.ACTION_MOVE:
                 if (mode == PENDING && Math.hypot(x - startX, y - startY) > slop) {
                     handler.removeCallbacks(longPress);
-                    send(DOWN, startX, startY);
+                    if (inputMode == DIRECT) send(DOWN, startX, startY);
                     mode = DRAG;
                 }
-                if (mode == DRAG) send(MOVE, x, y);
+                if (mode == DRAG) {
+                    if (inputMode == DIRECT) {
+                        send(MOVE, x, y);
+                    } else {
+                        travelX += (x - moveX) * sensitivity;
+                        travelY += (y - moveY) * sensitivity;
+                        int dx = (int) travelX, dy = (int) travelY;
+                        if (dx != 0 || dy != 0) relative(REL_MOVE, dx, dy);
+                        travelX -= dx;
+                        travelY -= dy;
+                        moveX = x;
+                        moveY = y;
+                    }
+                }
                 if (mode == WHEEL && event.getPointerCount() == 2) {
                     float mx = (event.getX(0) + event.getX(1)) / 2;
                     float my = (event.getY(0) + event.getY(1)) / 2;
-                    scrollX += mx - midpointX;
-                    scrollY += my - midpointY;
+                    scrollX += (mx - midpointX) * wheelSpeed * wheelDirection;
+                    scrollY += (my - midpointY) * wheelSpeed * wheelDirection;
                     int dx = (int) scrollX, dy = (int) scrollY;
                     if (dx != 0 || dy != 0) {
-                        sender.send(SCROLL, viewport.x(mx), viewport.y(my), dx, dy);
+                        if (inputMode == DIRECT) sender.send(SCROLL, viewport.x(mx), viewport.y(my), dx, dy);
+                        else relative(REL_SCROLL, dx, dy);
                         scrollX -= dx;
                         scrollY -= dy;
                     }
@@ -102,9 +152,11 @@ final class TouchControls implements View.OnTouchListener {
                 mode = CONSUMED;
                 break;
             case MotionEvent.ACTION_UP:
-                if (mode == PENDING) send(TAP, x, y);
-                if (mode == DRAG) send(UP, x, y);
-                reset(false);
+                if (mode == PENDING && inputMode == DIRECT) send(TAP, x, y);
+                if (mode == PENDING && inputMode == TRACKPAD) relative(REL_TAP, 0, 0);
+                if (mode == DRAG && inputMode == DIRECT) send(UP, x, y);
+                handler.removeCallbacks(longPress);
+                mode = IDLE;
                 break;
             case MotionEvent.ACTION_CANCEL:
                 reset(true);

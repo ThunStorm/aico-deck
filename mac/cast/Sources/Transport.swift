@@ -87,6 +87,8 @@ final class CastHost: @unchecked Sendable {
     private static let version: UInt16 = 1
     private static let capabilities: UInt16 = 0x000f
     private static let receiverControls: UInt16 = 0x0010
+    private static let virtualInput: UInt16 = 0x0020
+    private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
     private let adb: ADB
@@ -110,6 +112,7 @@ final class CastHost: @unchecked Sendable {
     private var negotiated: UInt16 = 0
     private var receiverWatch = false
     private var receiverDiagnostics = false
+    private var clipboardEnabled = false
     private var allowControl: Bool
     private var pending = 0
     private var generation: UInt64 = 0
@@ -121,7 +124,7 @@ final class CastHost: @unchecked Sendable {
     private var lastPong: TimeInterval = 0
     private var permissionsLost = false
     private var readyToStream = false
-    private var mouse: MouseControl?
+    private var input: CastInput?
     private var lastStatus = ""
     private let update: (String) -> Void
     private let failed: (Error, UInt64?) -> Void
@@ -149,7 +152,7 @@ final class CastHost: @unchecked Sendable {
         self.qualitySelected = qualitySelected
         self.allowControl = allowControl
         self.diagnostics = diagnostics
-        if allowControl { mouse = MouseControl(source: source) }
+        if allowControl { input = CastInput(source: source) }
     }
 
     func start() throws {
@@ -345,7 +348,7 @@ final class CastHost: @unchecked Sendable {
                         self.reject(candidate, reason: 1, legacy: false)
                         return
                     }
-                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls)
+                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls | Self.virtualInput)
                     self.activate(candidate)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -355,7 +358,7 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 || type == 15 {
+                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) {
                     self.receiveControl(type, body: body)
                 } else {
                     self.disconnected(candidate)
@@ -375,6 +378,9 @@ final class CastHost: @unchecked Sendable {
         case 9: return (25...96).contains(size)
         case 13: return size == 9
         case 15: return negotiated & Self.receiverControls != 0 && size == 25
+        case 17: return negotiated & Self.virtualInput != 0 && size == 27
+        case 18: return negotiated & Self.virtualInput != 0 && (25...(24 + Self.textLimit)).contains(size)
+        case 19: return negotiated & Self.virtualInput != 0 && (25...(25 + Self.textLimit)).contains(size)
         default: return false
         }
     }
@@ -393,7 +399,7 @@ final class CastHost: @unchecked Sendable {
         authenticated = true
         if negotiated & Self.receiverControls == 0, receiverWatch {
             receiverWatch = false
-            mouse = allowControl ? source.flatMap(MouseControl.init(source:)) : nil
+            input = allowControl ? source.flatMap(CastInput.init(source:)) : nil
         }
         epoch = UInt64.random(in: 1...UInt64.max)
         generation += 1
@@ -404,7 +410,7 @@ final class CastHost: @unchecked Sendable {
         diagnostics.record("connected")
         _ = send(packet(2, be(Self.version) + be(negotiated) + be(epoch) + be(generation)), to: candidate)
         peerChanged(generation, source, mode)
-        status(mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
+        status(input == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self, weak candidate] in
@@ -415,13 +421,14 @@ final class CastHost: @unchecked Sendable {
                 return
             }
             if (self.source?.requiresScreenPermission == true && !CGPreflightScreenCaptureAccess()) ||
-                (self.mouse != nil && !AXIsProcessTrusted()) {
+                (self.input != nil && !AXIsProcessTrusted()) {
                 self.permissionsLost = true
-                self.diagnostics.record("permission_revoked", ["drag_active": self.mouse?.dragActive == true ? 1 : 0])
+                self.diagnostics.record("permission_revoked", ["drag_active": self.input?.dragActive == true ? 1 : 0])
                 self.disconnected(candidate)
                 self.status("Mac 授权已撤销，请检查系统设置并重新开始")
                 return
             }
+            self.input?.checkWindowFocus()
             if self.pending < 3 { _ = self.send(self.packet(6), to: candidate) }
         }
         heartbeat = timer
@@ -439,8 +446,25 @@ final class CastHost: @unchecked Sendable {
         let data = Data(body.dropFirst(24))
         switch type {
         case 7:
-            guard sentConfig, !selectingSource, (1...7).contains(data[0]) else { return }
-            mouse?.receive(data)
+            let maximum: UInt8 = negotiated & Self.virtualInput != 0 ? 16 : 7
+            guard sentConfig, !selectingSource, (1...maximum).contains(data[0]) else { return }
+            input?.receive(data)
+        case 17:
+            guard sentConfig, !selectingSource else { return }
+            input?.receiveKey(data)
+        case 18:
+            guard sentConfig, !selectingSource, let client else { return }
+            let expected = generation
+            let complete: (Bool) -> Void = { [weak self, weak client] sent in
+                guard let self, let client, self.client === client, self.generation == expected,
+                      !self.selectingSource else { return }
+                _ = self.send(self.packet(18, be(expected) + be(sequence) + Data([sent ? 0 : 1])), to: client)
+            }
+            if let input, let text = Self.plainText(data) { input.receiveText(text, on: queue, completion: complete) }
+            else { complete(false) }
+        case 19:
+            guard sentConfig, !selectingSource, let client else { return }
+            receiveClipboard(data, sequence: sequence, input: input, client: client)
         case 8:
             guard requestedSources == nil, !selectingSource else { return }
             requestedSources = generation
@@ -448,7 +472,7 @@ final class CastHost: @unchecked Sendable {
         case 9:
             guard !selectingSource, let key = String(data: data, encoding: .utf8) else { return }
             selectingSource = true
-            mouse?.release()
+            input?.release()
             sourceSelected(key, generation)
         case 15:
             switch data[0] {
@@ -459,7 +483,7 @@ final class CastHost: @unchecked Sendable {
             case 3, 4:
                 guard sentConfig, !selectingSource else { return }
                 selectingSource = true
-                mouse?.release()
+                input?.release()
                 qualitySelected(data[0] == 3, generation)
             case 5, 6:
                 receiverDiagnostics = data[0] == 5
@@ -468,6 +492,43 @@ final class CastHost: @unchecked Sendable {
             }
         default: break
         }
+    }
+
+    private static func plainText(_ data: Data) -> String? {
+        guard !data.isEmpty, data.count <= textLimit, let value = String(data: data, encoding: .utf8),
+              !value.unicodeScalars.contains(where: { $0.value == 0 }) else { return nil }
+        return value
+    }
+
+    private func receiveClipboard(_ data: Data, sequence: UInt64, input: CastInput?, client: NWConnection) {
+        switch data[0] {
+        case 0, 1:
+            guard data.count == 1 else { return }
+            clipboardEnabled = input != nil && data[0] == 1
+            return
+        case 2:
+            guard Self.plainText(Data(data.dropFirst())) != nil else { return }
+        case 3:
+            guard data.count == 1 else { return }
+        default:
+            return
+        }
+        var status: UInt8 = 1
+        var text = Data()
+        if clipboardEnabled, input?.clipboardAllowed == true {
+            let clipboard = NSPasteboard.general
+            if data[0] == 2, let value = Self.plainText(Data(data.dropFirst())) {
+                clipboard.clearContents()
+                if clipboard.setString(value, forType: .string) { status = 0 }
+            } else if data[0] == 3, let value = clipboard.string(forType: .string),
+                      value.utf8.count <= Self.textLimit, let valid = Self.plainText(Data(value.utf8)) {
+                text = Data(valid.utf8)
+                status = 0
+            } else {
+                status = 2
+            }
+        }
+        _ = send(packet(19, be(generation) + be(sequence) + Data([status]) + text), to: client)
     }
 
     private func receiveStats(_ data: Data) {
@@ -486,7 +547,7 @@ final class CastHost: @unchecked Sendable {
     }
 
     func allowsInput(_ expected: UInt64) -> Bool {
-        queue.sync { authenticated && generation == expected && mouse != nil }
+        queue.sync { authenticated && generation == expected && input != nil }
     }
 
     func takeTransportSample(generation: UInt64) -> [String: Int]? {
@@ -503,12 +564,13 @@ final class CastHost: @unchecked Sendable {
             status("连接已断开，等待 Pro 8")
             peerChanged(nil, source, mode)
         }
-        mouse?.endSession()
+        input?.endSession()
         heartbeat?.cancel()
         heartbeat = nil
         client = nil
         authenticated = false
         receiverDiagnostics = false
+        clipboardEnabled = false
         requestedSources = nil
         selectingSource = false
         readyToStream = false
@@ -539,7 +601,7 @@ final class CastHost: @unchecked Sendable {
                 guard sps.count + pps.count + 7 <= 4096 else { return false }
                 var config = be(generation) + be(UInt16(mode.width)) + be(UInt16(mode.height))
                 let isWindow = source?.isWindow == true
-                var flags: UInt8 = (mouse == nil ? 0 : 1) | (isWindow ? 2 : 0)
+                var flags: UInt8 = (input == nil ? 0 : 1) | (isWindow ? 2 : 0)
                 if negotiated & Self.receiverControls != 0 {
                     if receiverWatch { flags |= 4 }
                     if mode.fps == 20 { flags |= 8 }
@@ -598,11 +660,12 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func applySelection(_ source: CastSource?, mode: VideoMode, allowControl: Bool, reason: String) {
-        mouse?.endSession()
+        input?.endSession()
+        clipboardEnabled = false
         self.source = source
         self.mode = mode
         self.allowControl = allowControl
-        mouse = allowControl && !receiverWatch ? source.flatMap(MouseControl.init(source:)) : nil
+        input = allowControl && !receiverWatch ? source.flatMap(CastInput.init(source:)) : nil
         guard let client, authenticated else { return }
         generation += 1
         _ = diagnostics.takeTransportSample()
@@ -613,7 +676,7 @@ final class CastHost: @unchecked Sendable {
         let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
         guard send(packet(11, be(generation) + Data(detail.utf8)), to: client) else { return }
         peerChanged(generation, source, mode)
-        status(source == nil ? reason : (mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
+        status(source == nil ? reason : (input == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
     }
 
     func reportHostSample(_ values: [String: Int], generation: UInt64) {
@@ -635,7 +698,9 @@ final class CastHost: @unchecked Sendable {
         }
     }
 
-    func releaseInput() { queue.async { self.mouse?.release() } }
+    func releaseInput() { queue.async { self.input?.release() } }
+
+    func inputFocusChanged(to pid: pid_t) { queue.async { self.input?.focusChanged(to: pid) } }
 
     func captureFailed(_ error: Error, generation: UInt64? = nil) {
         if let generation {
@@ -645,169 +710,5 @@ final class CastHost: @unchecked Sendable {
         } else {
             failed(error, nil)
         }
-    }
-}
-
-private final class MouseControl {
-    private let source: CastSource
-    private var dragPoint: CGPoint?
-    private var eventSource: CGEventSource?
-    var dragActive: Bool { dragPoint != nil }
-    private var lastClick: (time: TimeInterval, point: CGPoint)?
-    private lazy var accessibility: AXUIElement = {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.08)
-        return system
-    }()
-
-    init?(source: CastSource) {
-        if case .pattern = source { return nil }
-        self.source = source
-    }
-
-    func receive(_ data: Data) {
-        guard AXIsProcessTrusted() else { endSession(); return }
-        let kind = data[0]
-        if kind == 7 { release(); return }
-        guard let rect = bounds(), !rect.isEmpty else { release(); return }
-        func word(_ i: Int) -> UInt16 { (UInt16(data[i]) << 8) | UInt16(data[i + 1]) }
-        let x = CGFloat(word(1)) / 65535, y = CGFloat(word(3)) / 65535
-        let point = CGPoint(x: rect.minX + (rect.width - 1) * x, y: rect.minY + (rect.height - 1) * y)
-        if case .window(let window) = source, dragPoint == nil, !hits(window, point: point) {
-            return
-        }
-        switch kind {
-        case 1:
-            guard dragPoint == nil else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            var count: Int64 = 1
-            if let previous = lastClick, now - previous.time <= NSEvent.doubleClickInterval,
-               hypot(point.x - previous.point.x, point.y - previous.point.y) < 8 { count = 2 }
-            lastClick = count == 1 ? (now, point) : nil
-            post(.leftMouseDown, at: point, count: count)
-            post(.leftMouseUp, at: point, count: count)
-        case 2:
-            guard dragPoint == nil else { return }
-            lastClick = nil
-            post(.rightMouseDown, at: point, button: .right)
-            post(.rightMouseUp, at: point, button: .right)
-        case 3:
-            release()
-            lastClick = nil
-            dragPoint = point
-            post(.leftMouseDown, at: point)
-        case 4:
-            guard dragPoint != nil else { return }
-            dragPoint = point
-            post(.leftMouseDragged, at: point)
-        case 5:
-            guard dragPoint != nil else { return }
-            dragPoint = point
-            release()
-        case 6:
-            guard dragPoint == nil else { return }
-            lastClick = nil
-            let dx = Int32(Int16(bitPattern: word(5)))
-            let dy = Int32(Int16(bitPattern: word(7)))
-            guard let source = currentEventSource() else { return }
-            let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
-                                 wheel1: dy, wheel2: dx, wheel3: 0)
-            post(.mouseMoved, at: point)
-            scroll?.location = point
-            scroll?.post(tap: .cghidEventTap)
-        default: break
-        }
-    }
-
-    private func bounds() -> CGRect? {
-        switch source {
-        case .screen(let display):
-            return CGDisplayIsActive(display.displayID) == 0 ? nil : CGDisplayBounds(display.displayID)
-        case .window(let window):
-            guard let bounds = CastSource.windowBounds(window.windowID),
-                  CastSource.sameWindowSize(bounds.size, window.frame.size) else { return nil }
-            return bounds
-        case .pattern:
-            return nil
-        }
-    }
-
-    private func hits(_ window: SCWindow, point: CGPoint) -> Bool {
-        guard let owner = window.owningApplication?.processID,
-              let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                kCGNullWindowID) as? [[String: Any]] else { return false }
-        var hasOverlay = false
-        for entry in entries {
-            guard let layer = entry[kCGWindowLayer as String] as? Int, layer >= 0,
-                  layer != CGWindowLevelForKey(.cursorWindow),
-                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let raw = entry[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
-                  frame.contains(point) else { continue }
-            if (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.windowID {
-                if !hasOverlay { return true }
-                // Some system overlays cover the whole display in Core Graphics
-                // but accept input only in part of it. Ask macOS which app owns this point.
-                var element: AXUIElement?
-                var hitOwner: pid_t = 0
-                return AXUIElementCopyElementAtPosition(accessibility, Float(point.x), Float(point.y), &element) == .success
-                    && element.map { AXUIElementGetPid($0, &hitOwner) == .success && hitOwner == owner } == true
-            }
-            // Keep exact window ordering for normal windows and for the target app's own panels.
-            guard layer > CGWindowLevelForKey(.normalWindow),
-                  let overlayOwner = entry[kCGWindowOwnerPID as String] as? pid_t,
-                  overlayOwner != owner else { return false }
-            if layer == CGWindowLevelForKey(.dockWindow),
-               entry[kCGWindowName as String] as? String == "Dock",
-               NSRunningApplication(processIdentifier: overlayOwner)?.bundleIdentifier == "com.apple.dock",
-               isInsideWorkArea(ofDisplay: frame, point: point) { continue }
-            hasOverlay = true
-        }
-        return false
-    }
-
-    private func isInsideWorkArea(ofDisplay overlay: CGRect, point: CGPoint) -> Bool {
-        // Dock may publish a display-sized compositing surface. Keep treating
-        // its actual work-area edges and ordinary Dock windows as occlusions.
-        for screen in NSScreen.screens {
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  CGDisplayBounds(id.uint32Value) == overlay else { continue }
-            let screenFrame = screen.frame
-            let work = screen.visibleFrame
-            let quartzWorkArea = CGRect(x: overlay.minX + work.minX - screenFrame.minX,
-                y: overlay.minY + screenFrame.maxY - work.maxY, width: work.width, height: work.height)
-            return quartzWorkArea.insetBy(dx: 32, dy: 32).contains(point)
-        }
-        return false
-    }
-
-    func release() {
-        if let point = dragPoint, AXIsProcessTrusted() { post(.leftMouseUp, at: point) }
-        dragPoint = nil
-        lastClick = nil
-    }
-
-    func endSession() {
-        release()
-        // Revocation may forbid the matching UP. Drop the private Quartz table
-        // even when WindowServer no longer accepts our synthetic events.
-        eventSource = nil
-    }
-
-    private func currentEventSource() -> CGEventSource? {
-        if let eventSource { return eventSource }
-        guard let created = CGEventSource(stateID: .privateState) else { return nil }
-        created.localEventsSuppressionInterval = 0
-        eventSource = created
-        return created
-    }
-
-    private func post(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left,
-                      count: Int64 = 1) {
-        guard let source = currentEventSource() else { return }
-        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
-                            mouseButton: button)
-        event?.setIntegerValueField(.mouseEventClickState, value: count)
-        event?.post(tap: .cghidEventTap)
     }
 }

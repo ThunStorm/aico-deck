@@ -54,6 +54,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(self, selector: #selector(stopForLock), name: .init("com.apple.screenIsLocked"), object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification,
+            object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(stopForLock), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -153,6 +156,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
     @objc private func stopFromMenu() { stop("已停止自动连接") }
     @objc private func stopForLock() {
         if host != nil || working { stop("Mac 已锁定，请重新开始投屏") }
+    }
+
+    @objc private func applicationActivated(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+            host?.inputFocusChanged(to: app.processIdentifier)
+        }
     }
 
     @objc private func displayChanged() {

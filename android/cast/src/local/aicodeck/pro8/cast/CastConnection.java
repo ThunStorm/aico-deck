@@ -27,6 +27,8 @@ final class CastConnection {
         void ended(CastConnection from, boolean retry, String reason);
         void authenticated(CastConnection from);
         void sources(CastConnection from, long generation, String payload);
+        void textResult(CastConnection from, long generation, long request, boolean sent);
+        void clipboard(CastConnection from, long generation, long request, int status, String text);
         void video(CastConnection from, int width, int height, int flags, long generation);
     }
 
@@ -34,9 +36,12 @@ final class CastConnection {
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
-        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16;
+        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19;
     static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
     private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
+    private static final int VIRTUAL_INPUT = 0x0020;
+    static final int CLIPBOARD_OFF = 0, CLIPBOARD_ON = 1, CLIPBOARD_PUSH = 2, CLIPBOARD_PULL = 3;
+    static final int TEXT_LIMIT = 64 * 1024;
     private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
     private static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
@@ -49,7 +54,7 @@ final class CastConnection {
     private volatile ArrayBlockingQueue<byte[]> touches;
     private volatile long epoch, generation;
     private long sequence;
-    private volatile boolean receiverControls;
+    private volatile boolean receiverControls, virtualInput;
     private volatile int[] hostSample, receiverSample;
     private volatile boolean sound;
     private CastAudio audio;
@@ -84,11 +89,39 @@ final class CastConnection {
     boolean isCurrent(long source) { return !closed && source == generation; }
 
     void sendTouch(int action, float x, float y, int dx, int dy, long source) {
-        if (source == 0 || !isCurrent(source)) return;
+        if (source == 0 || !isCurrent(source) || (action >= 8 && !virtualInput)) return;
         ByteBuffer message = control(TOUCH, 9, source).put((byte) action)
             .putShort((short) Math.round(x * 65535)).putShort((short) Math.round(y * 65535))
             .putShort((short) dx).putShort((short) dy);
         send(message.array());
+    }
+
+    boolean hasVirtualInput() { return virtualInput; }
+
+    void sendKey(int action, int code, int modifiers, long source) {
+        if (virtualInput && source != 0 && isCurrent(source)) {
+            send(control(KEY, 3, source).put((byte) action).put((byte) code).put((byte) modifiers).array());
+        }
+    }
+
+    long sendText(String text, long source) {
+        byte[] bytes = boundedText(text);
+        if (!virtualInput || source == 0 || !isCurrent(source) || bytes == null) return 0;
+        send(control(TEXT, bytes.length, source).put(bytes).array());
+        return sequence;
+    }
+
+    long clipboardCommand(int action, String text, long source) {
+        byte[] bytes = text == null ? new byte[0] : boundedText(text);
+        if (!virtualInput || source == 0 || !isCurrent(source) || bytes == null) return 0;
+        send(control(CLIPBOARD, bytes.length + 1, source).put((byte) action).put(bytes).array());
+        return sequence;
+    }
+
+    private static byte[] boundedText(String text) {
+        if (text.isEmpty() || text.length() > TEXT_LIMIT || text.indexOf(0) >= 0) return null;
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        return bytes.length <= TEXT_LIMIT ? bytes : null;
     }
 
     void requestSources() { send(control(SOURCES, 0, generation).array()); }
@@ -176,7 +209,7 @@ final class CastConnection {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
         write(out, HELLO, ByteBuffer.allocate(40).put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
-            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS)).array());
+            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT)).array());
         int first = in.read();
         if (first < 0) throw new Incompatible();
         int length = in.readInt();
@@ -187,8 +220,9 @@ final class CastConnection {
         if (first != OK || length != 20 || in.readUnsignedShort() != VERSION) throw new Incompatible();
         int capabilities = in.readUnsignedShort();
         if ((capabilities & CAPABILITIES) != CAPABILITIES ||
-            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS)) != 0) throw new Incompatible();
+            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT)) != 0) throw new Incompatible();
         receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
+        virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
         epoch = in.readLong();
         generation = in.readLong();
         if (epoch == 0 || generation <= 0) throw new Incompatible();
@@ -252,6 +286,18 @@ final class CastConnection {
                     int[] sample = {in.readInt(), in.readInt(), in.readInt(), in.readInt()};
                     if (isCurrent(source) && sample[0] > 0 && sample[1] >= 0 && sample[2] >= 0 &&
                         sample[3] >= 0) hostSample = sample;
+                } else if (type == TEXT && virtualInput && size == 17) {
+                    long source = in.readLong(), request = in.readLong();
+                    int result = in.readUnsignedByte();
+                    if (result > 1) throw new IOException("invalid text reply");
+                    if (isCurrent(source)) listener.textResult(this, source, request, result == 0);
+                } else if (type == CLIPBOARD && virtualInput && size >= 17 && size <= 17 + TEXT_LIMIT) {
+                    long source = in.readLong(), request = in.readLong();
+                    int status = in.readUnsignedByte();
+                    if (status > 2 || (status != 0 && size != 17)) throw new IOException("invalid clipboard reply");
+                    byte[] text = new byte[size - 17];
+                    in.readFully(text);
+                    if (isCurrent(source)) listener.clipboard(this, source, request, status, decodeText(text));
                 } else if (type == AUDIO && decoder != null && size > 0 && size <= 32 * 1024 && size % 4 == 0) {
                     if (sound) {
                         byte[] pcm = new byte[size];

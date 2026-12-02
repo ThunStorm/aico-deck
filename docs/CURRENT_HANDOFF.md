@@ -2,6 +2,12 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-02 · Aico Deck Cast Phase 3 候选 0.4.1/9
+
+核对本地 `dev/deck` 的实际集成提交 `7f8e339`、Phase 2 两端源码、固定 `Build` 有签名产物及 X08A 回读后，从该提交建立 `codex/cast-phase-3` 和 `aico-deck-cast-p3`。候选完成三种鼠标模式、锁定拖拽、虚拟键盘、IME、剪贴板和 VC2 可选能力。Mac 正式签名候选在固定入口通过 Cocoa 键鼠回执及含中文、Emoji、组合字符、换行和长文本的精确回读，待真机验收期间固定入口已恢复 0.4.0。Android APK 49,579 B，Mac ZIP 181,771 B。[实施、回归、性能与产物](acceptance/pro8-cast-next-phase-3-results.md)
+
+X08A 在两轮 Phase 2 基线采样后丢失 ADB，恢复识别后的诊断实例报未授权。候选 APK 尚未安装。待恢复 USB 调试授权后补齐三种模式与真实应用、IME 防遮挡、双向剪贴板、前序现场项、同机三轮和长稳验收。Phase 4 以这些验收完成及 Phase 3 经批准集成为前置。
+
 ## 2026-12-02 · Aico Deck Cast Phase 2 集成 0.4.0/8
 
 用户批准将当前交付集成本地 `dev/deck`，已从 `70eb65d` 快进至 Phase 2 验收提交 `c4afe21`，包含双端源码 `d94d819`、`e628312`。固定 `Build` 内的 Android APK 与 Mac ZIP 已逐字节比对通过，保留原签名产物及阶段证据。

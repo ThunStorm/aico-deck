@@ -103,3 +103,18 @@ stateDiagram-v2
 启用可选能力后，CONFIG 既有 flags 增加 bit 2 接收端主动仅观看、bit 3 省资源档。bit 0 仍代表有效的 Mac 触控能力，受 Mac 授权、Mac 菜单设置和接收端仅观看共同约束。观看和画质切换释放输入并触发新一代 RESET、CONFIG 和首帧。Mac 在仅观看期间不创建该来源的输入执行器，接收端在切换和只读状态都阻止远程输入。接收端的观看决定保留在当前 Mac 主机会话中，诊断订阅在断开时清除。
 
 来源仍使用 SOURCES/SELECT。当现有扩展模式可启用时，列表可发布同一来源代次下的 `extension` 选项，复用 Mac 已有扩展流程及原断开回收策略。声音开关为接收端播放设置，关闭时释放 AudioTrack 并跳过后续 PCM，切源和退出清除旧声音。设备诊断的提交 Surface 与面板实际呈现各自记录。
+
+## 9. Phase 3 可选虚拟输入
+
+0.4.1 沿用 VC2 v1，HELLO 可提供 `0x0020`。OK 只回显交集。缺位时沿用 Phase 2 手势 1–7，设备禁用相对指针、电脑键盘、IME 发送与剪贴板入口。新消息均复用 24 B 控制头，绑定 epoch、generation 和严格递增的 sequence。Mac 在 CONFIG 发送后才接受输入，Pro 8 等本代首帧；切源、仅观看和退出撤销旧输入。客户端发送队列仍为 64 条，溢出关闭会话，释放按下状态。
+
+| ID | 方向 | 负载 |
+|---|---|---|
+| 7 TOUCH 扩展 | Pro 8 → Mac | 33 B，复用 `u8 action + u16 x + u16 y + i16 dx + i16 dy`。新增 8 全部释放、9 相对移动或拖动、10 左击、11 右击、12 中击、13 左双击、14 左键锁定、15 释放左键、16 相对滚动。相对移动与滚动使用 dx/dy，其余字段发 0。相对坐标以 Mac 当前指针或正在拖拽的点为基准。 |
+| 17 KEY | Pro 8 → Mac | 27 B，控制头加 `u8 operation + u8 code + u8 modifiers`。0/1 松开/按下修饰键，code 0–3 依次为 Command、Option、Control、Shift，modifiers 为 0。2 表示立即按下并抬起一个白名单 Quartz 键码，modifiers 低四位按同序表示组合键，完成后释放。 |
+| 18 TEXT | Pro 8 → Mac | 控制头加 1–65,536 B UTF-8。显式提交本机 IME 文本，Mac 用 Quartz 向当前有焦点的目标分批发送。 |
+| 18 TEXT | Mac → Pro 8 | 17 B，`u64 generation + u64 request_sequence + u8 status`。0 表示 Mac 已派发全部事件，1 表示拒绝或未完成。应用是否接收以目标内容回读验收。 |
+| 19 CLIPBOARD | Pro 8 → Mac | 控制头加 1 B 操作。0 关闭，1 启用，2 推送（另带 1–65,536 B UTF-8），3 拉取。启用状态仅当前来源代次有效，无周期读取。 |
+| 19 CLIPBOARD | Mac → Pro 8 | 17–65,553 B，`u64 generation + u64 request_sequence + u8 status + text`。0 成功，有文本时对应拉取，空响应对应成功推送。1 禁用或不可操作，2 无可用文本或写入失败。 |
+
+键盘仅控制有效前台来源，对指定窗口核对应用与焦点窗口。安全文本框和系统安全输入拒绝键盘文本及剪贴板传送。文本走 Quartz Unicode，不临时改写 Mac 剪贴板。剪贴板两端默认关闭，启用后需点击明确的方向按钮，每个响应只接受当前代次和当前请求，接收更新不触发反向传送。诊断不记录正文。

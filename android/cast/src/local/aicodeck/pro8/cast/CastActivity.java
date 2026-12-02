@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -35,7 +38,15 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class CastActivity extends Activity implements SurfaceHolder.Callback {
-    private FrameLayout root;
+    private FrameLayout root, videoArea;
+    private CastInputPanel inputPanel;
+    private LinearLayout mousePanel;
+    private Button inputTool, keyboardTool, mouseLock;
+    private int inputMode, videoAreaHeight;
+    private boolean composer, clipboardEnabled, clipboardPull, reverseWheel;
+    private float pointerSpeed, wheelSpeed;
+    private long clipboardRequest, clipboardExpires, textRequest;
+    private float mouseStartX, mouseStartY;
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
@@ -92,13 +103,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         toolOpacity = prefs.getInt("toolsOpacity", 224);
         if (toolOpacity != 184 && toolOpacity != 246) toolOpacity = 224;
         sound = prefs.getBoolean("sound", true);
+        inputMode = Math.max(0, Math.min(2, prefs.getInt("inputMode", TouchControls.DIRECT)));
+        pointerSpeed = readSpeed("pointerSpeed");
+        wheelSpeed = readSpeed("wheelSpeed");
+        reverseWheel = prefs.getBoolean("reverseWheel", false);
+        videoArea = new FrameLayout(this);
+        root.addView(videoArea, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP));
         video = new SurfaceView(this);
         video.getHolder().addCallback(this);
-        root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP | Gravity.LEFT));
+        videoArea.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP | Gravity.LEFT));
         video.setPivotX(0);
         video.setPivotY(0);
         touch = new TouchControls(root, viewport, (action, x, y, dx, dy) -> {
             if (session != null) session.sendTouch(action, x, y, dx, dy, displayedGeneration);
+            updateMouseLock();
         });
         root.setOnTouchListener(this::onCanvasTouch);
 
@@ -138,6 +156,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
         makeTools();
         root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
+        videoArea.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
         setContentView(root);
         // The system can recreate a prior task on wake. Only a fresh launch may
         // start a session without a press on the reconnect button.
@@ -198,10 +217,14 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) immersive();
-        else if (touch != null) touch.reset(true);
+        else if (touch != null) releaseInput();
     }
 
     private void immersive() {
+        if (composer) {
+            getWindow().getDecorView().setSystemUiVisibility(0);
+            return;
+        }
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -214,6 +237,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         haveViewport = false;
         dismissMenu();
         touch.reset(false);
+        hideInputPanel();
+        clipboardEnabled = false;
         updateTools();
         CastConnection old = session;
         session = null;
@@ -233,6 +258,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void showWaiting(String message) {
         touch.setEnabled(false);
+        hideInputPanel();
+        clipboardEnabled = false;
         displayedGeneration = 0;
         choosingSource = adjusting = false;
         dismissMenu();
@@ -261,7 +288,19 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void fitVideo() {
         if (width <= 0 || height <= 0 || root.getWidth() <= 0 || root.getHeight() <= 0) return;
-        viewport.layout(root.getWidth(), root.getHeight(), width, height);
+        int available = root.getHeight();
+        if (inputPanel != null && inputPanel.getVisibility() == View.VISIBLE) {
+            available -= inputPanel.getHeight();
+        }
+        if (available <= 0) return;
+        if (videoAreaHeight != available) {
+            releaseInput();
+            videoAreaHeight = available;
+            FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
+            area.height = available;
+            videoArea.setLayoutParams(area);
+        }
+        viewport.layout(root.getWidth(), available, width, height);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
         if (params.width != width || params.height != height) {
             params.width = width;
@@ -290,6 +329,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 session.requestSources();
             }
         });
+        inputTool = tool("鼠标", this::chooseInput);
+        keyboardTool = tool("键盘", this::chooseKeyboard);
         tool("视口", () -> chooseViewport());
         quality = tool("画质", () -> chooseQuality());
         watch = tool("仅观看", () -> configure(receiverWatch ? 2 : 1, "正在应用观看设置…"));
@@ -343,7 +384,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void setToolsOpen(boolean value) {
-        touch.reset(true);
+        releaseInput();
         toolsOpen = value;
         updateTools();
     }
@@ -381,7 +422,250 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void updateInput() {
-        touch.setEnabled(displayedGeneration != 0 && macControl && !adjusting && sourcesDialog == null);
+        boolean enabled = displayedGeneration != 0 && macControl && !adjusting && sourcesDialog == null;
+        boolean virtual = enabled && session != null && session.hasVirtualInput();
+        touch.setEnabled(enabled);
+        inputTool.setEnabled(virtual);
+        keyboardTool.setEnabled(virtual);
+        if (virtual && inputMode == TouchControls.MOUSE && !toolsOpen && !inputPanelVisible()) {
+            showMousePanel();
+        } else if (mousePanel != null) {
+            mousePanel.setVisibility(View.GONE);
+        }
+    }
+
+    private float readSpeed(String key) {
+        float value = prefs.getFloat(key, 1);
+        return value == 0.5f || value == 2 ? value : 1;
+    }
+
+    private void applyInputSettings() {
+        touch.settings(session != null && session.hasVirtualInput() ? inputMode : TouchControls.DIRECT,
+            pointerSpeed, wheelSpeed, reverseWheel);
+        updateMouseLock();
+    }
+
+    private void chooseInput() {
+        String[] modes = {"直接触控", "触控板", "虚拟鼠标"};
+        menu(new AlertDialog.Builder(this).setTitle("鼠标模式")
+            .setSingleChoiceItems(modes, inputMode, (dialog, index) -> {
+                inputMode = index;
+                prefs.edit().putInt("inputMode", index).apply();
+                applyInputSettings();
+                dialog.dismiss();
+                setToolsOpen(false);
+            })
+            .setPositiveButton("速度与方向", (dialog, ignored) -> root.post(this::choosePointerSettings)));
+    }
+
+    private void choosePointerSettings() {
+        menu(new AlertDialog.Builder(this).setTitle("速度与方向")
+            .setItems(new String[] {"指针速度", "滚动速度", reverseWheel ? "改为默认方向" : "反转滚动方向"},
+                (dialog, index) -> {
+                    if (index < 2) root.post(() -> chooseSpeed(index == 0));
+                    else {
+                        reverseWheel = !reverseWheel;
+                        prefs.edit().putBoolean("reverseWheel", reverseWheel).apply();
+                        applyInputSettings();
+                    }
+                }));
+    }
+
+    private void chooseSpeed(boolean pointer) {
+        float selected = pointer ? pointerSpeed : wheelSpeed;
+        menu(new AlertDialog.Builder(this).setTitle(pointer ? "指针速度" : "滚动速度")
+            .setSingleChoiceItems(new String[] {"慢", "标准", "快"}, selected < 1 ? 0 : selected > 1 ? 2 : 1,
+                (dialog, index) -> {
+                    float speed = new float[] {0.5f, 1, 2}[index];
+                    if (pointer) pointerSpeed = speed;
+                    else wheelSpeed = speed;
+                    prefs.edit().putFloat(pointer ? "pointerSpeed" : "wheelSpeed", speed).apply();
+                    applyInputSettings();
+                    dialog.dismiss();
+                }));
+    }
+
+    private void showMousePanel() {
+        if (mousePanel == null) {
+            mousePanel = new LinearLayout(this);
+            mousePanel.setBackgroundColor(0xe8141821);
+            mousePanel.setClickable(true);
+            FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(-2, dp(52), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            root.addView(mousePanel, position);
+            Button move = button("移动面板", this::centerMousePanel);
+            move.setOnTouchListener((view, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    mouseStartX = event.getRawX() - mousePanel.getTranslationX();
+                    mouseStartY = event.getRawY() - mousePanel.getTranslationY();
+                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    float limit = (root.getWidth() - mousePanel.getWidth()) / 2f;
+                    mousePanel.setTranslationX(Math.max(-limit, Math.min(limit, event.getRawX() - mouseStartX)));
+                    mousePanel.setTranslationY(Math.max(mousePanel.getHeight() - root.getHeight(),
+                        Math.min(0, event.getRawY() - mouseStartY)));
+                }
+                return true;
+            });
+            mousePanel.addView(move);
+            mouseButton("左键", TouchControls.REL_TAP);
+            mouseButton("双击", TouchControls.REL_DOUBLE);
+            mouseButton("右键", TouchControls.REL_RIGHT);
+            mouseButton("中键", TouchControls.REL_MIDDLE);
+            mouseLock = button("锁定左键", () -> {
+                touch.mouseButton(touch.locked() ? TouchControls.REL_UP : TouchControls.REL_DOWN);
+                updateMouseLock();
+            });
+            mousePanel.addView(mouseLock);
+            mousePanel.addView(button("隐藏鼠标", () -> {
+                releaseInput();
+                inputMode = TouchControls.DIRECT;
+                prefs.edit().putInt("inputMode", inputMode).apply();
+                applyInputSettings();
+                updateInput();
+            }));
+        }
+        mousePanel.setVisibility(View.VISIBLE);
+        updateMouseLock();
+    }
+
+    private void centerMousePanel() {
+        mousePanel.setTranslationX(0);
+        mousePanel.setTranslationY(0);
+    }
+
+    private void mouseButton(String label, int action) {
+        mousePanel.addView(button(label, () -> touch.mouseButton(action)));
+    }
+
+    private void updateMouseLock() {
+        if (mouseLock == null) return;
+        String label = touch.locked() ? "释放左键" : "锁定左键";
+        if (!label.contentEquals(mouseLock.getText())) mouseLock.setText(label);
+    }
+
+    private boolean inputPanelVisible() { return inputPanel != null && inputPanel.getVisibility() == View.VISIBLE; }
+
+    private void chooseKeyboard() {
+        menu(new AlertDialog.Builder(this).setTitle("键盘和剪贴板")
+            .setItems(new String[] {"电脑键盘", "本机输入法",
+                clipboardEnabled ? "关闭纯文本剪贴板" : "启用纯文本剪贴板（仅手动传送）"},
+                (dialog, index) -> {
+                    dismissMenu();
+                    if (!inputAvailable()) return;
+                    if (index < 2) openInputPanel(index == 1);
+                    else {
+                        clipboardEnabled = !clipboardEnabled;
+                        clipboardRequest = 0;
+                        session.clipboardCommand(clipboardEnabled ? CastConnection.CLIPBOARD_ON
+                            : CastConnection.CLIPBOARD_OFF, null, displayedGeneration);
+                        feedback(clipboardEnabled ? "剪贴板已开启，可用电脑键盘手动传送" : "剪贴板已关闭");
+                        updateInput();
+                        scheduleHide();
+                    }
+                }));
+    }
+
+    private boolean inputAvailable() {
+        return active && macControl && !adjusting && session != null && session.hasVirtualInput() &&
+            displayedGeneration != 0 && session.isCurrent(displayedGeneration);
+    }
+
+    private boolean canSendInput() { return inputAvailable() && hasWindowFocus() && sourcesDialog == null; }
+
+    private void openInputPanel(boolean localIme) {
+        hideInputPanel();
+        setToolsOpen(false);
+        if (inputPanel == null) {
+            inputPanel = new CastInputPanel(this, new CastInputPanel.Actions() {
+                @Override public void key(int action, int code, int flags) {
+                    if (canSendInput()) session.sendKey(action, code, flags, displayedGeneration);
+                }
+
+                @Override public boolean text(String value) {
+                    if (!canSendInput() || value.isEmpty() || textRequest != 0) return false;
+                    long request = session.sendText(value, displayedGeneration);
+                    if (request == 0) {
+                        feedback("文字超过 64 KiB 或包含不支持的字符");
+                        return false;
+                    }
+                    textRequest = request;
+                    CastConnection from = session;
+                    root.postDelayed(() -> {
+                        if (session == from && textRequest == request) finishText(false);
+                    }, 8000);
+                    return true;
+                }
+
+                @Override public void close() { hideInputPanel(); updateInput(); }
+                @Override public void clipboard(boolean pull) { transferClipboard(pull); }
+            });
+            root.addView(inputPanel, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            inputPanel.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
+        }
+        composer = localIme;
+        immersive();
+        inputPanel.setVisibility(View.VISIBLE);
+        if (localIme) inputPanel.showComposer();
+        else inputPanel.showKeyboard();
+        updateInput();
+    }
+
+    private void hideInputPanel() {
+        if (!inputPanelVisible()) return;
+        textRequest = 0;
+        releaseInput();
+        inputPanel.hidePanel();
+        inputPanel.setVisibility(View.GONE);
+        composer = false;
+        immersive();
+        fitVideo();
+    }
+
+    private void releaseInput() {
+        touch.reset(true);
+        updateMouseLock();
+        if (inputPanel != null) inputPanel.clearModifiers();
+        clipboardRequest = 0;
+        if (session != null) session.sendTouch(TouchControls.RELEASE_ALL, 0, 0, 0, 0, displayedGeneration);
+    }
+
+    private void finishText(boolean sent) {
+        textRequest = 0;
+        inputPanel.textResult(sent);
+        feedback(sent ? "文字已发送到 Mac" : "Mac 未完成文本发送，草稿已保留");
+    }
+
+    private void transferClipboard(boolean pull) {
+        if (!canSendInput() || !clipboardEnabled) {
+            feedback("请先在键盘菜单启用纯文本剪贴板");
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (clipboardRequest != 0 && now < clipboardExpires) return;
+        String text = null;
+        if (!pull) {
+            ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+            if (clip == null || clip.getItemCount() != 1 ||
+                !clip.getDescription().hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                clip.getItemAt(0).getText() == null) {
+                feedback("本机剪贴板没有单条纯文本");
+                return;
+            }
+            text = clip.getItemAt(0).getText().toString();
+        }
+        clipboardPull = pull;
+        clipboardRequest = session.clipboardCommand(pull ? CastConnection.CLIPBOARD_PULL :
+            CastConnection.CLIPBOARD_PUSH, text, displayedGeneration);
+        clipboardExpires = now + 3000;
+        if (clipboardRequest == 0) feedback("剪贴板文本为空或超过 64 KiB");
+    }
+
+    private void feedback(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+
+    @Override public void onBackPressed() {
+        if (inputPanelVisible()) {
+            hideInputPanel();
+            updateInput();
+        } else super.onBackPressed();
     }
 
     private void updateToolLabels() {
@@ -445,7 +729,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         CastConnection from = session;
         long generation = displayedGeneration;
         if (from == null || generation == 0 || !from.hasReceiverControls() || !from.isCurrent(generation)) return;
-        touch.reset(true);
+        releaseInput();
         showWaiting(reason);
         from.configure(command, generation);
     }
@@ -513,15 +797,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private boolean onCanvasTouch(View view, MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            releaseInput();
+            adjustPointers = 0;
+            return true;
+        }
         if (adjusting) {
             adjustViewport(event);
             return true;
         }
         for (int i = 0; i < event.getPointerCount(); i++) {
             float x = event.getX(i), y = event.getY(i);
-            if (inside(launchTools, x, y) || inside(tools, x, y) ||
-                (event.getEventTime() < blockToolTapsUntil && lastToolBounds.contains((int) x, (int) y))) {
-                touch.reset(true);
+            if (y >= videoAreaHeight || inside(launchTools, x, y) || inside(tools, x, y) ||
+                (mousePanel != null && inside(mousePanel, x, y)) || (event.getEventTime() < blockToolTapsUntil && lastToolBounds.contains((int) x, (int) y))) {
+                releaseInput();
                 return true;
             }
         }
@@ -529,8 +818,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private static boolean inside(View view, float x, float y) {
-        return view.getVisibility() == View.VISIBLE && x >= view.getLeft() && x < view.getRight()
-            && y >= view.getTop() && y < view.getBottom();
+        return view.getVisibility() == View.VISIBLE && x >= view.getX() && x < view.getX() + view.getWidth()
+            && y >= view.getY() && y < view.getY() + view.getHeight();
     }
 
     private void adjustViewport(MotionEvent event) {
@@ -585,7 +874,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 .setSingleChoiceItems(names, selected, (dialog, row) -> {
                     dialog.dismiss();
                     if (row == current || session != from || !from.isCurrent(generation)) return;
-                    touch.reset(true);
+                    releaseInput();
                     resetViewport = true;
                     showWaiting("正在切换来源…");
                     from.selectSource(ids[row], generation);
@@ -637,6 +926,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 runOnUiThread(() -> {
                     if (session == from) {
                         supported = from.hasReceiverControls();
+                        applyInputSettings();
                         updateToolLabels();
                     }
                 });
@@ -644,6 +934,26 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
             @Override public void sources(CastConnection from, long generation, String list) {
                 runOnUiThread(() -> showSources(from, generation, list));
+            }
+
+            @Override public void textResult(CastConnection from, long generation, long request, boolean sent) {
+                runOnUiThread(() -> {
+                    if (session == from && displayedGeneration == generation && textRequest == request) finishText(sent);
+                });
+            }
+
+            @Override public void clipboard(CastConnection from, long generation, long request, int result, String text) {
+                runOnUiThread(() -> {
+                    if (session != from || displayedGeneration != generation || !canSendInput() || !clipboardEnabled ||
+                        clipboardRequest != request || SystemClock.uptimeMillis() > clipboardExpires) return;
+                    clipboardRequest = 0;
+                    if (result != 0 || clipboardPull != !text.isEmpty() || text.indexOf(0) >= 0) {
+                        feedback("Mac 未传送剪贴板文本");
+                    } else if (clipboardPull) {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Aico Deck", text));
+                        feedback("Mac 文本已复制到本机");
+                    } else feedback("文本已复制到 Mac");
+                });
             }
 
             @Override public void video(CastConnection from, int w, int h, int flags, long generation) {

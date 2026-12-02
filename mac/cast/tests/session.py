@@ -138,7 +138,7 @@ def run(root):
     fake.chmod(0o700)
     (root / "devices").write_text("fixture:1 extra:2")
     subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(root / "main.swift"),
-                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift"]],
+                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift"]],
                     "-o", str(root / "host")], check=True)
     host = subprocess.Popen([str(root / "host"), str(root)])
     try:
@@ -260,6 +260,30 @@ def run(root):
             assert current == generation and interval >= 10000 and captured > 0 and encoded > 0 and sent > 0
             write(peer, 15, control(epoch, generation, 6) + b"\x06")
 
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HH", 1, 63))
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 63)
+            assert wait_frame(peer, epoch, 4)[12] == 0
+            write(peer, 7, control(epoch, generation, 1) + struct.pack(">BHHhh", 8, 0, 0, 0, 0))
+            write(peer, 17, control(epoch, generation, 2) + bytes([1, 0, 0]))
+            write(peer, 18, control(epoch, generation, 3) + "中文👩‍💻e\u0301".encode())
+            assert wait_frame(peer, epoch, 18) == struct.pack(">QQB", generation, 3, 1)
+            write(peer, 19, control(epoch, generation, 4) + bytes([1]))
+            write(peer, 19, control(epoch, generation, 5) + bytes([3]))
+            assert wait_frame(peer, epoch, 19) == struct.pack(">QQB", generation, 5, 1)
+            # A replay and old-generation offer cannot publish a new response.
+            write(peer, 19, control(epoch, generation, 5) + bytes([2]) + b"fixture-only")
+            write(peer, 19, control(epoch, generation - 1, 6) + bytes([3]))
+            write(peer, 19, control(epoch, generation, 6) + bytes([3]))
+            assert wait_frame(peer, epoch, 19) == struct.pack(">QQB", generation, 6, 1)
+            peer.sendall(struct.pack(">BI", 18, 24 + 65537))
+            while peer.recv(65536):
+                pass
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == 30
@@ -270,7 +294,7 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
-        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality and diagnostics checks")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input framing and diagnostics checks")
     finally:
         host.terminate()
         host.wait(timeout=5)
