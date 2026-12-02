@@ -111,6 +111,16 @@ Phase 2 以 Phase 1 已集成、双端协议冻结、T00 及 T02–T06/T30/T31 �
 
 停止后设备回读「连接已停止，可手动重连」。用户重新开启辅助功能后，从同一 `Build` 路径重开原 0.3.3/6，真实画面、系统试音和 Cocoa 单击 down/up 均恢复，见 `t04-held-revoke-restoration.txt`。本次仅更新验收。Phase 2 仍需等待 T02 不自动恢复和 T04 撤权释放缺陷处理、Surface 与无 DUMP 启动验证、T30 量化后再冻结协议与集成。
 
+### 2026-12-02 · 0.3.4/7 会话收尾候选
+
+- **T02 实现。** Android 将暂停、熄屏和 Surface 销毁统一视为前台会话终点，清除凭据与重试，恢复 Activity 或重建 Surface 后保持等待；点重连、明确打开桌面入口或收到受保护的新 USB 启动时才能重新建立会话。异常断线的前台有限重连继续沿用，VC2 帧格式未变化。
+- **T04 实现。** Mac 用独立 Quartz 事件源生成投屏输入，取消其对物理输入的默认短时抑制。在授权仍有效时发出匹配抬手；撤权后立即结束会话、清理本地拖拽与事件源，并记是否带着拖拽撤权。当前 Mac 只回读到一个在线显示器，用户报告的其他显示端指针消失尚未复现。[Quartz 事件源](https://developer.apple.com/documentation/coregraphics/cgeventsourcestateid?changes=_4_5&language=objc)
+- **T02 独立 Surface 与 T06 已补测。** X08A 924/0.3.4 使用独立签名验收探针，在 Activity 仍前台时隐藏 SurfaceView，68 ms 内回读 `surface=null`、`session=null`。Surface 恢复后观察 4 秒保持停止，按重连后收到首帧。探针以普通应用 UID 运行，在自查无 `DUMP` 权限后启动 `.UsbStart`，系统抛出 `SecurityException`。两项结束后移除探针包，生产 APK 的权限及入口保持原样。证据为 `0.3.4-surface-result.txt`、`0.3.4-surface-timeline.txt`、`0.3.4-dump-result.txt`。
+- **构建及协议回归。** 0.3.4 使用原 Android 证书、原 Apple Development 身份，严格验签与原 Mac 签名要求匹配，沿用 `Build` 原位更新。正式 APK 29,099 B，SHA-256 `943c7515ddefb01bc496a8880f4d08fb3ee8f3926a0a7cadf735df54f0d75226`，与设备回拉一致。Mac ZIP 163,479 B（较签名 0.3.3 +411 B），SHA-256 `024da16e990482edab44e730414f67fa9370f109e61c4f7458b5f4f5c36ba498`。Mac 合成传输 30 轮首帧 0.021–0.124 秒，STOP 至 socket 关闭 0–0.001 秒，版本、凭据、长度、映射、代次、诊断回归通过。`0.3.3-signed` 回退副本含原签名 Mac App 和可同版本号覆盖的 0.3.3 APK（code 7）。
+- **T04 复验仍有缺口。** 0.3.4 测试窗收到 Cocoa `DOWN`、`DRAG`，当时 Quartz 的组合会话和 HID 左键均为按下。系统于 08:15:13.180 记录撤权，至 08:15:13.569 观察到媒体断开，约 0.39 秒，USB 映射仍在。断开时两项 Quartz 左键回读均为松开，期间用户操作过本机鼠标开关，单次取样无法孤立各来源。测试窗始终未收到 Cocoa `UP`，目标窗口释放场景仍未通过。设备注入探针在后置确认前停止，临时文件已清理。证据为 `0.3.4-t04-held-revoke-result.txt`、`0.3.4-t04-held-revoke-cocoa.txt`、`0.3.4-t04-tcc-summary.txt`。
+- **T02 熄屏亮屏与普通页面返回通过。** X08A 注入 `KEYCODE_SLEEP` 后回读屏幕确已 OFF，三轮 Mac 媒体对端关闭耗时 1.447、1.588、1.481 秒。`KEYCODE_WAKEUP` 后回读屏幕 ON，连续约 4.5 秒保持断开，由明确重连动作恢复。另从投屏切到系统设置再按返回，使旧投屏 Activity 恢复前台，仍保持停止，点「重连」才出帧。独立锁屏入口仍待同机区分。原始记录为 `0.3.4-lifecycle-result.txt`。
+- **授权恢复及核心回归。** 用户重新开启辅助功能后，从 `Build` 重开相同 0.3.4/7，实机验证真实画面、系统音频及 Cocoa 单击回执恢复。选指定窗口复验单击、双击、右键、拖拽和双指滚动，遮挡无误派，移开恢复，关窗回整屏。`Build` 继续运行该候选，证据为 `0.3.4-restored-av-and-touch.txt` 与 `0.3.4-window-result.txt`。
+
 ## 2026-12-02 · Phase 0 最新交付与 Phase 1 启动门禁
 
 **Phase 0 核心阻塞修复已验收，集成待批准。** Phase 0 分支头为 `414c06df746f949876c97c76c3dc4e9369cd6f09`。双端最新源码为 `02162f955b1fcf7f25f8d814be626b77ef597887`，其后两笔只更新交接和工程规则。`git fetch origin` 成功，本地 `dev/deck` 为 `28557d0`，`origin/dev/deck` 为 `3e6612c`。本地集成引用是 Phase 0 的祖先，历史可快进，但两处引用均未包含最新双端源码。根工作树原有两份未提交审计文档，Phase 0 工作树干净。Phase 1 分支及路径空闲，创建依赖获批后实际集成的提交。
