@@ -47,7 +47,7 @@ git worktree add -b codex/cast-phase-0 ../aico-deck-cast-p0 "$BASE_COMMIT"
 | 1 | 先审计 VC2 帧格式与现有 stop/重连、DUMP、reverse 所有权；冻结最小协议扩展；测试过期输入、release-all、主动退出抑制、队列上限、只读。不要提前实现 Control Deck/终端。 |
 | 2 | 按实施计划核对 Phase 2 准入，T02 有声锁屏在本阶段复验，剩余现场项目按已确认计划接续到 Phase 3 验收。原生操作中心、视口模型与逆坐标、仅观看、来源、现有画质档、声音开关；禁止 WebView/overlay；真机检查黑边和控件透传。 |
 | 3 | 从 Phase 2 已集成提交建立 Worktree，Phase 2 待验项按 [Phase 3 验收接续](../acceptance/pro8-cast-next-acceptance.md#phase-3-验收接续)补齐。统一手势与虚拟键鼠；真实中文/Emoji、组合键、剪贴板防回环、输入法遮挡；不做物理外设。 |
-| 4 | 标准档及文本/自动档、真实扩展屏、Mac 窗口与音画焦点；60 FPS 未经门禁不上线；重启关机实操须用户确认。 |
+| 4 | 从 [Phase 4 实施准备](pro8-cast-next-phase-4-preflight.md) 接续。标准档及文本/自动档、真实扩展屏、Mac 窗口与音画焦点；60 FPS 未经门禁不上线；重启关机实操须用户确认。 |
 | 5 | 无视频 USB 控制会话、类型化动作、Launcher 应用直达、配置及 Control Deck；先评估独立入口而非大框架，不实现任意 shell。 |
 | 6 | Agent 真实授权接口、独立 PTY 终端、可选工作空间、数据面板互斥切换；无虚构状态与无授权日志读取。 |
 | 7 | AOA/60 FPS/麦克风/音箱/睡眠/多指/LX04 按各自门禁实验，失败撤回正式入口和依赖；综合回归。 |
