@@ -64,7 +64,7 @@ APK SHA-256 `e501319798831811e269be9ad6eb2e8cc005e617de7a928a33da754087d1b95c`�
 
 ## 真实窗口稳定性
 
-最终签名 0.5.0/11 运行固定入口，标准档选择真实动态 Cocoa 测试窗口。每分钟记录 SurfaceFlinger 实显时间戳、Android PSS 和 Mac 进程资源，每 6 秒检查同一 Mac PID 及同一 USB TCP 会话。正在采样，完整两小时判定等待最终日志。证据见 `hardware-endurance-verified.log` 和 `hardware-endurance-link.log`。
+最终签名 0.5.0/11 运行固定入口，标准档选择真实动态 Cocoa 测试窗口。每分钟记录 SurfaceFlinger 实显时间戳、Android PSS 和 Mac 进程资源，每 6 秒检查同一 Mac PID 及同一 USB TCP 会话。前 30 分钟共 31 次取样，达到 1800.67 秒，呈现时间戳逐次推进，USB TCP 会话保持一致。实显 FPS 中位数及范围为 29.19（28.27–29.48），Android PSS 为 34.44（34.03–34.58） MiB，Mac RSS 为 49.45（34.39–54.86） MiB。两小时长稳继续取样。证据见 `hardware-endurance-verified.log` 和 `hardware-endurance-link.log`。
 
 ## 后置人工验收与 Phase 5 启动
 
