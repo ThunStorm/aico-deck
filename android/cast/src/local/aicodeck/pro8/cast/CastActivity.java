@@ -48,17 +48,13 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         }
     };
     private boolean active;
-    private boolean screenStopped;
+    private boolean awaitingUser;
     private int recoveries;
     private long firstFrameAt, displayedGeneration;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
-            screenStopped = true;
-            token = null;
-            stop(2);
-            showWaiting("屏幕已关闭，可手动重连");
-            retry.setVisibility(View.VISIBLE);
+            stopForLifecycle(2, "屏幕已关闭，可手动重连");
         }
     };
     private int width, height;
@@ -97,7 +93,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         retry.setText("重连");
         retry.setVisibility(View.GONE);
         retry.setOnClickListener(view -> {
-            screenStopped = false;
+            awaitingUser = false;
             recoveries = 0;
             startIfReady();
         });
@@ -138,35 +134,40 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         });
         root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
         setContentView(root);
-        receiveLaunch(getIntent());
+        // The system can recreate a prior task on wake. Only a fresh launch may
+        // start a session without a press on the reconnect button.
+        awaitingUser = state != null;
+        receiveLaunch(getIntent(), state == null);
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        receiveLaunch(intent);
+        receiveLaunch(intent, true);
     }
 
-    private void receiveLaunch(Intent intent) {
+    private void receiveLaunch(Intent intent, boolean explicit) {
         // Android checks DUMP before resolving UsbStart. The public launcher
         // alias ignores all inputs and retains any already authorized session.
-        if (intent.getComponent() != null &&
-            (getPackageName() + ".UsbStart").equals(intent.getComponent().getClassName())) {
+        String entry = intent.getComponent() == null ? "" : intent.getComponent().getClassName();
+        if ((getPackageName() + ".UsbStart").equals(entry)) {
             String next = intent.getStringExtra("token");
             intent.removeExtra("token");
-            acceptToken(next);
+            if (explicit) acceptToken(next);
         }
         if (session != null) return;
-        if (!isFinishing() && active && interactive()) {
-            screenStopped = false;
+        if (explicit && (getPackageName() + ".Launcher").equals(entry)) {
+            awaitingUser = false;
             recoveries = 0;
         }
-        showWaiting("正在等待 Mac 有线投屏…");
+        showWaiting(awaitingUser ? "投屏已停止，可手动重连" : "正在等待 Mac 有线投屏…");
+        retry.setVisibility(awaitingUser ? View.VISIBLE : View.GONE);
         startIfReady();
     }
 
     private void acceptToken(String next) {
         if (next == null || !next.matches("[a-f0-9]{32}") || next.equals(token)) return;
         stop(0);
+        awaitingUser = false;
         token = next;
         startIfReady();
     }
@@ -185,10 +186,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         active = false;
         unregisterReceiver(reopenGrant);
         unregisterReceiver(screenOff);
-        token = null;
-        recoveries = 0;
-        stop(1);
-        showWaiting("返回投屏页后可连接");
+        stopForLifecycle(1, "投屏已停止，可手动重连");
         super.onPause();
     }
 
@@ -221,6 +219,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    private void stopForLifecycle(int reason, String message) {
+        awaitingUser = true;
+        token = null;
+        recoveries = 0;
+        stop(reason);
+        showWaiting(message);
+        retry.setVisibility(View.VISIBLE);
+    }
+
     private void showWaiting(String message) {
         touch.setEnabled(false);
         displayedGeneration = 0;
@@ -229,6 +236,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             sourcesDialog = null;
         }
         windowFit.setVisibility(View.GONE);
+        video.setContentDescription(null);
         panel.setVisibility(View.VISIBLE);
         status.setText(message);
         watchOnly.setVisibility(View.GONE);
@@ -247,8 +255,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surface = null;
-        stop(3);
-        showWaiting("正在等待显示区域…");
+        stopForLifecycle(3, "显示区域已关闭，可手动重连");
     }
 
     private void fitVideo() {
@@ -310,7 +317,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startIfReady() {
-        if (session != null || surface == null || !active || screenStopped || !interactive()) return;
+        if (session != null || surface == null || !active || awaitingUser || !interactive()) return;
         retry.setVisibility(View.GONE);
         firstFrameAt = 0;
         reopenRequest = token == null ? UUID.randomUUID().toString().replace("-", "") : null;
@@ -324,7 +331,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     if (session != from) return;
                     if (firstFrameAt > 0 && SystemClock.elapsedRealtime() - firstFrameAt >= 5000) recoveries = 0;
                     stop(0);
-                    if (canRetry && recoveries < 3 && active && !screenStopped && interactive()) {
+                    if (canRetry && recoveries < 3 && active && !awaitingUser && interactive()) {
                         recoveries++;
                         showWaiting("正在恢复 Mac 有线投屏…");
                         startIfReady();

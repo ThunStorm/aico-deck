@@ -402,7 +402,7 @@ final class CastHost: @unchecked Sendable {
             if (self.source?.requiresScreenPermission == true && !CGPreflightScreenCaptureAccess()) ||
                 (self.mouse != nil && !AXIsProcessTrusted()) {
                 self.permissionsLost = true
-                self.diagnostics.record("permission_revoked")
+                self.diagnostics.record("permission_revoked", ["drag_active": self.mouse?.dragActive == true ? 1 : 0])
                 self.disconnected(candidate)
                 self.status("Mac 授权已撤销，请检查系统设置并重新开始")
                 return
@@ -468,7 +468,7 @@ final class CastHost: @unchecked Sendable {
             status("连接已断开，等待 Pro 8")
             peerChanged(nil, source, mode)
         }
-        mouse?.release()
+        mouse?.endSession()
         heartbeat?.cancel()
         heartbeat = nil
         client = nil
@@ -597,6 +597,8 @@ final class CastHost: @unchecked Sendable {
 private final class MouseControl {
     private let source: CastSource
     private var dragPoint: CGPoint?
+    private var eventSource: CGEventSource?
+    var dragActive: Bool { dragPoint != nil }
     private var lastClick: (time: TimeInterval, point: CGPoint)?
     private lazy var accessibility: AXUIElement = {
         let system = AXUIElementCreateSystemWide()
@@ -610,7 +612,7 @@ private final class MouseControl {
     }
 
     func receive(_ data: Data) {
-        guard AXIsProcessTrusted() else { release(); return }
+        guard AXIsProcessTrusted() else { endSession(); return }
         let kind = data[0]
         if kind == 7 { release(); return }
         guard let rect = bounds(), !rect.isEmpty else { release(); return }
@@ -653,7 +655,8 @@ private final class MouseControl {
             lastClick = nil
             let dx = Int32(Int16(bitPattern: word(5)))
             let dy = Int32(Int16(bitPattern: word(7)))
-            let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+            guard let source = currentEventSource() else { return }
+            let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                                  wheel1: dy, wheel2: dx, wheel3: 0)
             post(.mouseMoved, at: point)
             scroll?.location = point
@@ -725,14 +728,30 @@ private final class MouseControl {
     }
 
     func release() {
-        if let point = dragPoint { post(.leftMouseUp, at: point) }
+        if let point = dragPoint, AXIsProcessTrusted() { post(.leftMouseUp, at: point) }
         dragPoint = nil
         lastClick = nil
     }
 
+    func endSession() {
+        release()
+        // Revocation may forbid the matching UP. Drop the private Quartz table
+        // even when WindowServer no longer accepts our synthetic events.
+        eventSource = nil
+    }
+
+    private func currentEventSource() -> CGEventSource? {
+        if let eventSource { return eventSource }
+        guard let created = CGEventSource(stateID: .privateState) else { return nil }
+        created.localEventsSuppressionInterval = 0
+        eventSource = created
+        return created
+    }
+
     private func post(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left,
                       count: Int64 = 1) {
-        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+        guard let source = currentEventSource() else { return }
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                             mouseButton: button)
         event?.setIntegerValueField(.mouseEventClickState, value: count)
         event?.post(tap: .cghidEventTap)
