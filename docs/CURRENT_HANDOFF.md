@@ -2,6 +2,12 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-03 · Phase 4 候选与阶段门禁
+
+复核 Phase 3 的源码集成、签名、回拉与用户验收决定后，沿用已从 `183ddba` 建立的干净工作树 `aico-deck-cast-p4` 与分支 `codex/cast-phase-4`。0.5.0/11 双端候选见 `863a84e`，固定 Mac 入口已按原签名更新，X08A 在装回拉一致。阶段范围为来源、画质、音频及前台 Mac 操作。真机已确认搜索、四档切换、静态画面响应、窗口最大化／最小化／恢复及窗口失效后的镜像恢复。当前 Mac 拓扑启用扩展时只剩短时虚拟主屏，候选拒绝继续并恢复镜像。独立扩展屏仍未通过。最终包同机三轮标准档实显 30.08 FPS，接收端 PSS 增量 0.39 MiB。30 轮退出与显式重进均出帧，最长视频层释放 2.748 秒。Mac 本机静音时 Pro 8 音轨保持活动，退出恢复本机出声并释放音轨。
+
+Phase 5 等待当前候选完成实体扩展屏、画质和音频、系统动作、连续运行及物理 USB／同拍／触控回归，并获批集成本地 `dev/deck`。手测、签名包和回退件见 [Phase 4 实施与验收](acceptance/pro8-cast-next-phase-4-results.md)。
+
 ## 2026-12-03 · Phase 3 验收与 Phase 4 接续
 
 用户确认双端 0.4.2/10 个人验收通过，批准集成本地 `dev/deck`。画面 P95 上限改为 160 ms，52 组实拍为 158.07 ms，通过。触控以真实操作体验验收，取消数值门禁；音画偏移专项移到 Phase 7 的 T19。旧样本和历史判定保留在下方及对应报告。Phase 4 从该实际集成提交建立 `codex/cast-phase-4` 和 `aico-deck-cast-p4`。[Phase 3 验收决议](acceptance/pro8-cast-next-phase-3-results.md#phase-3-验收决议与集成) · [Phase 4 实施准备](plans/pro8-cast-next-phase-4-preflight.md)
