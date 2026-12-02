@@ -19,7 +19,7 @@ Phase 3 0.4.2/10 的固定 Mac App 严格验签，ZIP 可执行文件与固定�
 | R06.01–04/06/07 · T20 | 当前前台投屏的类型化动作，Mac 以 AppKit、Quartz 及 AX 执行。窗口操作使用可见且归属匹配的目标，显示桌面和锁屏依赖系统快捷键，调度中心使用系统应用。缺权限、来源失效或能力不可用走失败回执。 |
 | R06.09 · T21 | Pro 8 和 Mac 各有一次确认，Mac 确认期间暂停输送远程输入，只有 Mac 本机确认后才停止会话并打开 macOS 确认框。自动回归范围限取消及传输拒绝。 |
 
-协议保留 VC2 v1，新增可选 `0x0040`。离线夹具覆盖旧能力、错误帧、代次和序号、只读拒绝、新画质 CONFIG、未知动作、显式 STOP、30 轮合成重进及日志脱敏。Android Java 8/SDK 34 构建与视口夹具通过，Mac 原生 Swift 构建及 warnings-as-errors 类型检查通过。Java lint 保留已有的沉浸式和返回 API 警告，搜索框额外使用 API 28 对应的软键盘 resize 标志。[消息格式](../design/pro8-cast-next-protocol.md#10-phase-4-可选画质与-mac-操作)
+协议保留 VC2 v1，新增可选 `0x0040`。离线夹具覆盖旧能力、错误帧、代次和序号、只读拒绝、新画质 CONFIG、未知动作、显式 STOP、30 轮合成重进及日志脱敏。Android Java 8/SDK 34 构建与视口夹具通过，Mac 原生 Swift 构建及 warnings-as-errors 类型检查通过。QA 构建单独通过。QA 时钟修复 `8065cb7` 后隔离重建发行版，分别取已测和新构建可执行文件的副本去除签名，逐字节一致。Java lint 保留已有的沉浸式和返回 API 警告，搜索框额外使用 API 28 对应的软键盘 resize 标志。[消息格式](../design/pro8-cast-next-protocol.md#10-phase-4-可选画质与-mac-操作)
 
 ## 产物与回退
 
