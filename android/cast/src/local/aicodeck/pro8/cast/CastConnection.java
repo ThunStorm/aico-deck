@@ -27,15 +27,16 @@ final class CastConnection {
         void ended(CastConnection from, boolean retry, String reason);
         void authenticated(CastConnection from);
         void sources(CastConnection from, long generation, String payload);
-        void video(CastConnection from, int width, int height, boolean control, boolean window, long generation);
+        void video(CastConnection from, int width, int height, int flags, long generation);
     }
 
     private static final String TAG = "AicoCast";
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
-        STOP = 13, STATS = 14;
-    private static final int VERSION = 1, CAPABILITIES = 0x000f;
+        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16;
+    static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
+    private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
     private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
     private static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
@@ -48,14 +49,19 @@ final class CastConnection {
     private volatile ArrayBlockingQueue<byte[]> touches;
     private volatile long epoch, generation;
     private long sequence;
+    private volatile boolean receiverControls;
+    private volatile int[] hostSample, receiverSample;
+    private volatile boolean sound;
+    private CastAudio audio;
     private final Thread worker = new Thread(this::run, "cast-receiver");
 
-    CastConnection(Context context, Surface surface, String token, String reopenRequest, Listener listener) {
+    CastConnection(Context context, Surface surface, String token, String reopenRequest, boolean sound, Listener listener) {
         this.context = context;
         this.surface = surface;
         this.token = token;
         this.reopenRequest = reopenRequest;
         this.listener = listener;
+        this.sound = sound;
     }
 
     void start() { worker.start(); }
@@ -63,6 +69,7 @@ final class CastConnection {
     synchronized void close(int reason) {
         if (closed) return;
         closed = true;
+        stopAudio();
         Socket peer = socket;
         ArrayBlockingQueue<byte[]> queue = touches;
         if (queue == null || reason == 0) {
@@ -91,6 +98,34 @@ final class CastConnection {
         if (isCurrent(source) && value.length >= 1 && value.length <= 72) {
             send(control(SELECT, value.length, source).put(value).array());
         }
+    }
+
+    boolean hasReceiverControls() { return receiverControls; }
+    int[] hostSample() { return hostSample; }
+    int[] receiverSample() { return receiverSample; }
+
+    void configure(int command, long source) {
+        if (receiverControls && isCurrent(source)) {
+            send(control(CONTROL, 1, source).put((byte) command).array());
+        }
+    }
+
+    void subscribeDiagnostics(boolean enabled) { configure(enabled ? 5 : 6, generation); }
+
+    synchronized void setSound(boolean enabled) {
+        sound = enabled;
+        if (!enabled) stopAudio();
+    }
+
+    private synchronized void stopAudio() {
+        if (audio != null) audio.close();
+        audio = null;
+    }
+
+    private synchronized void playAudio(byte[] pcm) {
+        if (closed || !sound) return;
+        if (audio == null) audio = new CastAudio(context);
+        audio.offer(pcm);
     }
 
     private ByteBuffer control(int type, int size, long source) {
@@ -141,7 +176,7 @@ final class CastConnection {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
         write(out, HELLO, ByteBuffer.allocate(40).put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
-            .putShort((short) VERSION).putShort((short) CAPABILITIES).array());
+            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS)).array());
         int first = in.read();
         if (first < 0) throw new Incompatible();
         int length = in.readInt();
@@ -149,13 +184,15 @@ final class CastConnection {
             if (length != 1 || in.readUnsignedByte() != 1) throw new Incompatible();
             return;
         }
-        if (first != OK || length != 20 || in.readUnsignedShort() != VERSION ||
-            in.readUnsignedShort() != CAPABILITIES) throw new Incompatible();
+        if (first != OK || length != 20 || in.readUnsignedShort() != VERSION) throw new Incompatible();
+        int capabilities = in.readUnsignedShort();
+        if ((capabilities & CAPABILITIES) != CAPABILITIES ||
+            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS)) != 0) throw new Incompatible();
+        receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
         epoch = in.readLong();
         generation = in.readLong();
         if (epoch == 0 || generation <= 0) throw new Incompatible();
         Decoder decoder = null;
-        CastAudio audio = null;
         Thread sender = null;
         try {
             ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(64);
@@ -202,18 +239,27 @@ final class CastConnection {
                     byte[] text = new byte[size - 8];
                     in.readFully(text);
                     if (decoder != null) { decoder.stop(); decoder = null; }
-                    if (audio != null) { audio.close(); audio = null; }
+                    stopAudio();
+                    hostSample = receiverSample = null;
                     listener.waiting(this, decodeText(text));
                 } else if (type == SOURCES && size >= 8 && size <= 96 * 1024 + 8) {
                     long source = in.readLong();
                     byte[] text = new byte[size - 8];
                     in.readFully(text);
                     if (isCurrent(source)) listener.sources(this, source, decodeText(text));
+                } else if (type == HOST_STATS && receiverControls && size == 24) {
+                    long source = in.readLong();
+                    int[] sample = {in.readInt(), in.readInt(), in.readInt(), in.readInt()};
+                    if (isCurrent(source) && sample[0] > 0 && sample[1] >= 0 && sample[2] >= 0 &&
+                        sample[3] >= 0) hostSample = sample;
                 } else if (type == AUDIO && decoder != null && size > 0 && size <= 32 * 1024 && size % 4 == 0) {
-                    byte[] pcm = new byte[size];
-                    in.readFully(pcm);
-                    if (audio == null) audio = new CastAudio(context);
-                    audio.offer(pcm);
+                    if (sound) {
+                        byte[] pcm = new byte[size];
+                        in.readFully(pcm);
+                        playAudio(pcm);
+                    } else if (in.skipBytes(size) != size) {
+                        throw new IOException("truncated audio");
+                    }
                 } else if (type == CONFIG && size >= 19 && size <= 4104 && decoder == null) {
                     if (in.readLong() != generation) throw new IOException("invalid configuration generation");
                     byte[] data = new byte[size - 8];
@@ -241,7 +287,7 @@ final class CastConnection {
             touches = null;
             closeSocket(next);
             if (sender != null) sender.interrupt();
-            if (audio != null) audio.close();
+            stopAudio();
             if (decoder != null) decoder.stop();
         }
     }
@@ -279,7 +325,7 @@ final class CastConnection {
         final Socket peer;
         final MediaFormat format;
         final int width, height;
-        final boolean control, window;
+        final int flags;
         final long sourceGeneration = generation;
         final AtomicInteger received = new AtomicInteger();
 
@@ -287,11 +333,9 @@ final class CastConnection {
             this.peer = peer;
             width = config.getShort() & 65535;
             height = config.getShort() & 65535;
-            int flags = config.get() & 255;
-            control = (flags & 1) != 0;
-            window = (flags & 2) != 0;
+            flags = config.get() & 255;
             int spsBytes = config.getShort() & 65535;
-            if ((flags & ~3) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
+            if ((flags & ~(receiverControls ? 15 : 3)) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
                 spsBytes <= 0 || spsBytes >= config.remaining()) throw new IOException("invalid AVC config");
             byte[] sps = new byte[spsBytes], pps = new byte[config.remaining() - spsBytes];
             config.get(sps).get(pps);
@@ -352,15 +396,18 @@ final class CastConnection {
                             ready = true;
                             Log.i(TAG, "首帧 " + (SystemClock.elapsedRealtime() - started) + " ms");
                             if (isCurrent(sourceGeneration)) listener.video(CastConnection.this,
-                                width, height, control, window, sourceGeneration);
+                                width, height, flags, sourceGeneration);
                         }
                     }
                     long now = SystemClock.elapsedRealtime();
                     if (now - statsAt >= 10000) {
                         Log.i(TAG, "提交显示 " + submitted + " 帧 / " + (now - statsAt) + " ms");
-                        if (isCurrent(sourceGeneration)) send(ByteBuffer.allocate(25).put((byte) STATS)
-                            .putLong(sourceGeneration).putInt((int) (now - statsAt)).putInt(received.getAndSet(0))
-                            .putInt(decoded).putInt(submitted).array());
+                        if (isCurrent(sourceGeneration)) {
+                            int[] sample = {(int) (now - statsAt), received.getAndSet(0), decoded, submitted};
+                            receiverSample = sample;
+                            send(ByteBuffer.allocate(25).put((byte) STATS).putLong(sourceGeneration)
+                                .putInt(sample[0]).putInt(sample[1]).putInt(sample[2]).putInt(sample[3]).array());
+                        }
                         statsAt = now;
                         decoded = submitted = 0;
                     }

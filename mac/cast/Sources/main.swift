@@ -28,6 +28,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var low = false
     private let diagnostics = CastDiagnostics()
     private var choicesGeneration: UInt64?
+    private var offeredExtension = false
     private var wantsControl = true
     private var virtualDisplay: NSObject?
     private var virtualID: CGDirectDisplayID?
@@ -190,10 +191,16 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func chooseExtension() {
+    @objc private func chooseExtension() { activateExtension() }
+
+    private func activateExtension(onFailure: ((String) -> Void)? = nil) {
+        if let onFailure, !CGPreflightScreenCaptureAccess() {
+            onFailure("扩展屏不可用，请检查 Mac 录屏权限")
+            return
+        }
         guard canCapture() else { return }
         if let virtualID, CGDisplayIsActive(virtualID) != 0 {
-            runChoice {
+            runChoice(onFailure: onFailure) {
                 guard let display = try await self.shareable().displays.first(where: { $0.displayID == virtualID })
                 else { throw CastError("扩展屏不可用") }
                 self.startOrSwitch(.screen(display))
@@ -203,13 +210,14 @@ final class CastApp: NSObject, NSApplicationDelegate {
         let physicalPrimary = CGMainDisplayID()
         var id: CGDirectDisplayID = 0
         guard let display = AicoCreateVirtualDisplay("Aico Deck Pro 8", &id) else {
+            if let onFailure { onFailure("扩展屏不可用，已保留当前来源"); return }
             if qaMode != nil { testFailure(CastError("无法创建扩展屏")); return }
             alert("无法创建扩展屏", "此 macOS 未能创建虚拟显示器，可从菜单继续使用完整桌面镜像。")
             return
         }
         virtualDisplay = display
         virtualID = id
-        runChoice {
+        runChoice(onFailure: onFailure) {
             var configuredResolution = false
             for _ in 0..<12 {
                 if !configuredResolution,
@@ -273,7 +281,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     }
 
-    private func runChoice(_ act: @escaping () async throws -> Void) {
+    private func runChoice(onFailure: ((String) -> Void)? = nil, _ act: @escaping () async throws -> Void) {
         operation?.cancel()
         working = true
         rebuild()
@@ -283,6 +291,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 if !Task.isCancelled {
                     if qaMode != nil { testFailure(error); return }
                     message = error.localizedDescription
+                    onFailure?(message)
                 }
             }
             if !Task.isCancelled { working = false; rebuild() }
@@ -330,8 +339,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
             guard id == operationID, host?.isCurrent(generation) == true else { return }
             choices = Dictionary(options.map { ($0.source.key, $0.source) }, uniquingKeysWith: { first, _ in first })
             choicesGeneration = generation
-            let rows: [[String: Any]] = options.map {
+            offeredExtension = virtualID == nil && !options.isEmpty && qaMode == nil
+            var rows: [[String: Any]] = options.map {
                 ["id": $0.source.key, "title": String($0.title.prefix(220)), "selected": $0.source.key == current?.key]
+            }
+            if offeredExtension {
+                rows.insert(["id": "extension", "title": "扩展屏 · 启用现有扩展模式", "selected": false], at: 0)
             }
             let data = (try? JSONSerialization.data(withJSONObject: rows)) ?? Data("[]".utf8)
             host?.sendSources(data, generation: generation)
@@ -340,6 +353,14 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     private func changeFromReceiver(_ key: String, id: UUID, generation: UInt64) {
         guard operationID == id, host?.isCurrent(generation) == true else { return }
+        if key == "extension", choicesGeneration == generation, offeredExtension {
+            offeredExtension = false
+            activateExtension { [weak self] reason in
+                guard let self, self.operationID == id, self.host?.isCurrent(generation) == true else { return }
+                self.install(self.current, reason: reason)
+            }
+            return
+        }
         guard choicesGeneration == generation, let source = choices[key] else {
             install(current, reason: "该来源已失效")
             return
@@ -436,6 +457,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
                         DispatchQueue.main.async { self?.sendOptions(to: id, generation: generation) }
                     }, sourceSelected: { [weak self] key, generation in
                         DispatchQueue.main.async { self?.changeFromReceiver(key, id: id, generation: generation) }
+                    }, qualitySelected: { [weak self] low, generation in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id, self.host?.isCurrent(generation) == true else { return }
+                            self.low = low
+                            self.install(self.current, reason: "正在切换投屏画质…")
+                        }
                     })
                 self.host = host
                 try host.start()

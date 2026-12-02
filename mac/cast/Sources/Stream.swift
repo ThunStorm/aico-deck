@@ -377,7 +377,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         values["interval_ms"] = Int((now - statsAt) * 1000)
         values["captured"] = captured
         values["encoded"] = completed
-        host.diagnostics.record("host_sample", values)
+        host.reportHostSample(values, generation: generation)
         statsAt = now
         captured = 0
         completed = 0

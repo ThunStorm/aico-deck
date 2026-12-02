@@ -86,6 +86,7 @@ private func readWord(_ data: Data, _ offset: Int, count: Int = 8) -> UInt64 {
 final class CastHost: @unchecked Sendable {
     private static let version: UInt16 = 1
     private static let capabilities: UInt16 = 0x000f
+    private static let receiverControls: UInt16 = 0x0010
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
     private let adb: ADB
@@ -106,6 +107,10 @@ final class CastHost: @unchecked Sendable {
     private var authenticated = false
     private var failures = 0
     private var sentConfig = false
+    private var negotiated: UInt16 = 0
+    private var receiverWatch = false
+    private var receiverDiagnostics = false
+    private var allowControl: Bool
     private var pending = 0
     private var generation: UInt64 = 0
     private var epoch: UInt64 = 0
@@ -123,13 +128,15 @@ final class CastHost: @unchecked Sendable {
     private let peerChanged: (UInt64?, CastSource?, VideoMode) -> Void
     private let sourceRequest: (UInt64) -> Void
     private let sourceSelected: (String, UInt64) -> Void
+    private let qualitySelected: (Bool, UInt64) -> Void
     let diagnostics: CastDiagnostics
 
     init(adb: ADB, device: ADBDevice?, source: CastSource, mode: VideoMode, allowControl: Bool,
          update: @escaping (String) -> Void, failed: @escaping (Error, UInt64?) -> Void,
          peerChanged: @escaping (UInt64?, CastSource?, VideoMode) -> Void,
          diagnostics: CastDiagnostics, sourceRequest: @escaping (UInt64) -> Void,
-         sourceSelected: @escaping (String, UInt64) -> Void) {
+         sourceSelected: @escaping (String, UInt64) -> Void,
+         qualitySelected: @escaping (Bool, UInt64) -> Void = { _, _ in }) {
         self.adb = adb
         selectedSerial = device?.serial
         self.source = source
@@ -139,6 +146,8 @@ final class CastHost: @unchecked Sendable {
         self.peerChanged = peerChanged
         self.sourceRequest = sourceRequest
         self.sourceSelected = sourceSelected
+        self.qualitySelected = qualitySelected
+        self.allowControl = allowControl
         self.diagnostics = diagnostics
         if allowControl { mouse = MouseControl(source: source) }
     }
@@ -336,6 +345,7 @@ final class CastHost: @unchecked Sendable {
                         self.reject(candidate, reason: 1, legacy: false)
                         return
                     }
+                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls)
                     self.activate(candidate)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -345,7 +355,7 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 {
+                } else if type == 7 || type == 8 || type == 9 || type == 15 {
                     self.receiveControl(type, body: body)
                 } else {
                     self.disconnected(candidate)
@@ -364,6 +374,7 @@ final class CastHost: @unchecked Sendable {
         case 8, 14: return size == 24
         case 9: return (25...96).contains(size)
         case 13: return size == 9
+        case 15: return negotiated & Self.receiverControls != 0 && size == 25
         default: return false
         }
     }
@@ -380,6 +391,10 @@ final class CastHost: @unchecked Sendable {
         token = ""
         failures = 0
         authenticated = true
+        if negotiated & Self.receiverControls == 0, receiverWatch {
+            receiverWatch = false
+            mouse = allowControl ? source.flatMap(MouseControl.init(source:)) : nil
+        }
         epoch = UInt64.random(in: 1...UInt64.max)
         generation += 1
         statsAt = 0
@@ -387,7 +402,7 @@ final class CastHost: @unchecked Sendable {
         lastSequence = 0
         _ = diagnostics.takeTransportSample()
         diagnostics.record("connected")
-        _ = send(packet(2, be(Self.version) + be(Self.capabilities) + be(epoch) + be(generation)), to: candidate)
+        _ = send(packet(2, be(Self.version) + be(negotiated) + be(epoch) + be(generation)), to: candidate)
         peerChanged(generation, source, mode)
         status(mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -435,6 +450,22 @@ final class CastHost: @unchecked Sendable {
             selectingSource = true
             mouse?.release()
             sourceSelected(key, generation)
+        case 15:
+            switch data[0] {
+            case 1, 2:
+                guard sentConfig, !selectingSource else { return }
+                receiverWatch = data[0] == 1
+                applySelection(source, mode: mode, allowControl: allowControl, reason: "正在应用观看设置…")
+            case 3, 4:
+                guard sentConfig, !selectingSource else { return }
+                selectingSource = true
+                mouse?.release()
+                qualitySelected(data[0] == 3, generation)
+            case 5, 6:
+                receiverDiagnostics = data[0] == 5
+            default:
+                diagnostics.countDiscardedControl()
+            }
         default: break
         }
     }
@@ -473,6 +504,7 @@ final class CastHost: @unchecked Sendable {
         heartbeat = nil
         client = nil
         authenticated = false
+        receiverDiagnostics = false
         requestedSources = nil
         selectingSource = false
         readyToStream = false
@@ -503,7 +535,12 @@ final class CastHost: @unchecked Sendable {
                 guard sps.count + pps.count + 7 <= 4096 else { return false }
                 var config = be(generation) + be(UInt16(mode.width)) + be(UInt16(mode.height))
                 let isWindow = source?.isWindow == true
-                config.append((mouse == nil ? 0 : 1) | (isWindow ? 2 : 0))
+                var flags: UInt8 = (mouse == nil ? 0 : 1) | (isWindow ? 2 : 0)
+                if negotiated & Self.receiverControls != 0 {
+                    if receiverWatch { flags |= 4 }
+                    if mode.fps == 20 { flags |= 8 }
+                }
+                config.append(flags)
                 config += be(UInt16(sps.count)) + sps + pps
                 guard send(packet(4, config), to: client) else { return false }
                 sentConfig = true
@@ -553,23 +590,36 @@ final class CastHost: @unchecked Sendable {
     }
 
     func select(_ source: CastSource?, mode: VideoMode, allowControl: Bool, reason: String) {
+        queue.async { self.applySelection(source, mode: mode, allowControl: allowControl, reason: reason) }
+    }
+
+    private func applySelection(_ source: CastSource?, mode: VideoMode, allowControl: Bool, reason: String) {
+        mouse?.endSession()
+        self.source = source
+        self.mode = mode
+        self.allowControl = allowControl
+        mouse = allowControl && !receiverWatch ? source.flatMap(MouseControl.init(source:)) : nil
+        guard let client, authenticated else { return }
+        generation += 1
+        _ = diagnostics.takeTransportSample()
+        readyToStream = false
+        sentConfig = false
+        requestedSources = nil
+        selectingSource = false
+        let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
+        guard send(packet(11, be(generation) + Data(detail.utf8)), to: client) else { return }
+        peerChanged(generation, source, mode)
+        status(source == nil ? reason : (mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
+    }
+
+    func reportHostSample(_ values: [String: Int], generation: UInt64) {
+        diagnostics.record("host_sample", values)
         queue.async {
-            self.mouse?.release()
-            self.source = source
-            self.mode = mode
-            self.mouse = allowControl ? source.flatMap(MouseControl.init(source:)) : nil
-            guard let client = self.client, self.authenticated else { return }
-            self.generation += 1
-            _ = self.diagnostics.takeTransportSample()
-            self.readyToStream = false
-            self.sentConfig = false
-            self.requestedSources = nil
-            self.selectingSource = false
-            let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
-            guard self.send(self.packet(11, be(self.generation) + Data(detail.utf8)), to: client)
-            else { return }
-            self.peerChanged(self.generation, source, mode)
-            self.status(source == nil ? reason : (self.mouse == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
+            guard let client = self.client, self.authenticated, self.generation == generation,
+                  self.receiverDiagnostics, self.pending < 3 else { return }
+            let fields = ["interval_ms", "captured", "encoded", "send_completed"]
+            let payload = fields.reduce(be(generation)) { $0 + be(UInt32(clamping: values[$1, default: 0])) }
+            _ = self.send(self.packet(16, payload), to: client)
         }
     }
 

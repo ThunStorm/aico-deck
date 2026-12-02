@@ -37,6 +37,12 @@ host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), d
         DispatchQueue.main.async { host.sendSources(Data("[]".utf8), generation: generation) }
     }, sourceSelected: { _, _ in
         DispatchQueue.main.async { host.select(.pattern, mode: mode, allowControl: false, reason: "switch") }
+    }, qualitySelected: { low, generation in
+        DispatchQueue.main.async {
+            guard host.isCurrent(generation) else { return }
+            host.select(.pattern, mode: VideoMode(size: CGSize(width: 1280, height: 800), low: low),
+                        allowControl: false, reason: "quality")
+        }
     })
 try host.start()
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
@@ -104,8 +110,8 @@ def read(peer):
     return kind, read_bytes(length)
 
 
-def wait_frame(peer, epoch, wanted):
-    deadline = time.monotonic() + 5
+def wait_frame(peer, epoch, wanted, timeout=5):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         kind, body = read(peer)
         if kind == wanted:
@@ -229,6 +235,31 @@ def run(root):
             while time.monotonic() < deadline and peer.recv(65536):
                 pass
             assert time.monotonic() < deadline, "authenticated truncated frame must not hold a session"
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, b"\x00\x01\x00\x1f")
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 31)
+            assert wait_frame(peer, epoch, 4)[12] == 0
+            for sequence, command, expected in [(1, 1, 4), (2, 3, 12), (3, 2, 8), (4, 4, 0)]:
+                write(peer, 15, control(epoch, generation, sequence) + bytes([command]))
+                next_generation = struct.unpack(">Q", wait_frame(peer, epoch, 11)[:8])[0]
+                assert next_generation > generation
+                config = wait_frame(peer, epoch, 4)
+                assert struct.unpack(">Q", config[:8])[0] == next_generation
+                assert config[12] == expected
+                # Old-generation and duplicate commands cannot change the latest settings.
+                write(peer, 15, control(epoch, generation, sequence + 1) + b"\x01")
+                write(peer, 15, control(epoch, next_generation, sequence) + b"\x01")
+                generation = next_generation
+            write(peer, 15, control(epoch, generation, 5) + b"\x05")
+            host_stats = wait_frame(peer, epoch, 16, timeout=15)
+            current, interval, captured, encoded, sent = struct.unpack(">QIIII", host_stats)
+            assert current == generation and interval >= 10000 and captured > 0 and encoded > 0 and sent > 0
+            write(peer, 15, control(epoch, generation, 6) + b"\x06")
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == 30
@@ -239,7 +270,7 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
-        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop and diagnostics checks")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality and diagnostics checks")
     finally:
         host.terminate()
         host.wait(timeout=5)

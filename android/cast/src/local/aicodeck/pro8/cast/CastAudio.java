@@ -33,6 +33,7 @@ final class CastAudio {
 
     void close() {
         running = false;
+        queue.clear();
         worker.interrupt();
     }
 

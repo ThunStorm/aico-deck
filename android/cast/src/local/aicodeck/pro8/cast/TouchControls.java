@@ -12,7 +12,7 @@ final class TouchControls implements View.OnTouchListener {
     static final int TAP = 1, RIGHT = 2, DOWN = 3, MOVE = 4, UP = 5, SCROLL = 6, CANCEL = 7;
     private static final int IDLE = 0, PENDING = 1, DRAG = 2, WHEEL = 3, CONSUMED = 4;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final View view;
+    private final CastViewport viewport;
     private final Sender sender;
     private final int slop;
     private final Runnable longPress;
@@ -21,8 +21,8 @@ final class TouchControls implements View.OnTouchListener {
     private int mode;
     private float startX, startY, x, y, midpointX, midpointY, scrollX, scrollY;
 
-    TouchControls(View view, Sender sender) {
-        this.view = view;
+    TouchControls(View view, CastViewport viewport, Sender sender) {
+        this.viewport = viewport;
         this.sender = sender;
         slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         longPress = () -> {
@@ -48,6 +48,12 @@ final class TouchControls implements View.OnTouchListener {
         if (!enabled) return false;
         x = event.getX();
         y = event.getY();
+        if (!viewport.contains(x, y) || (event.getPointerCount() == 2 &&
+            !viewport.contains(event.getX(1), event.getY(1)))) {
+            reset(true);
+            mode = CONSUMED;
+            return event.getActionMasked() != MotionEvent.ACTION_DOWN;
+        }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 reset(true);
@@ -57,6 +63,7 @@ final class TouchControls implements View.OnTouchListener {
                 handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
+                if (mode == IDLE || mode == CONSUMED) break;
                 if (event.getPointerCount() != 2) {
                     reset(true);
                     mode = CONSUMED;
@@ -82,7 +89,7 @@ final class TouchControls implements View.OnTouchListener {
                     scrollY += my - midpointY;
                     int dx = (int) scrollX, dy = (int) scrollY;
                     if (dx != 0 || dy != 0) {
-                        sender.send(SCROLL, normalize(mx, view.getWidth()), normalize(my, view.getHeight()), dx, dy);
+                        sender.send(SCROLL, viewport.x(mx), viewport.y(my), dx, dy);
                         scrollX -= dx;
                         scrollY -= dy;
                     }
@@ -109,10 +116,6 @@ final class TouchControls implements View.OnTouchListener {
     }
 
     private void send(int action, float px, float py) {
-        sender.send(action, normalize(px, view.getWidth()), normalize(py, view.getHeight()), 0, 0);
-    }
-
-    private static float normalize(float value, int size) {
-        return Math.max(0f, Math.min(1f, value / Math.max(1, size)));
+        sender.send(action, viewport.x(px), viewport.y(py), 0, 0);
     }
 }
