@@ -37,7 +37,7 @@ git worktree add -b codex/cast-phase-0 ../aico-deck-cast-p0 "$BASE_COMMIT"
 ## 4. 后续各 Phase 通用提示词（替换 N）
 
 ```text
-只执行 Aico Deck Cast Phase N（N=1..7）。读取 AGENTS.md、CURRENT_HANDOFF、pro8-cast-next-requirements/implementation 及相关 design/reference/acceptance 文档，读取前序实际验收报告和已集成 commit。检查 git status、worktree、分支及远端，确认前置门禁与真实差异；使用从经审计前序提交创建的独立 codex/cast-phase-N Worktree，不修改其他会话目录，不自动合并或推送。若核心前置未通过，先报告阻塞并只完成安全独立的准备工作，不宣称完成。根据本阶段需求 ID 与验收 Txx 定位现有实现，优先增量修改，先写最小计划和影响范围，执行代码与测试。不得擅自扩展范围、引入重型依赖、重写协议/框架或更改包身份；双端协议变更必须一起提交，明确能力协商与不兼容处理。性能与包大小按阶段门禁执行，按同机三轮及预算报告。Phase 1 → Phase 2 采用实施计划列出的准入，T04/T30 安排在 Phase 2 验收。P2 失败不进入正式包。禁止 Wi-Fi/公网/外设透传/业务文件传输/后台视频和小窗。只读或明确授权测试；危险操作需用户确认。完成后创建本阶段实际结果文档，追加 CURRENT_HANDOFF，报告需求、用例、变更、构建/产物签名版本/哈希/体积、性能、已通过/失败/未测/阻塞、回退与下一阶段门禁。不跳阶段、不自动提交无关文件、不 force push。
+只执行 Aico Deck Cast Phase N（N=1..7）。读取 AGENTS.md、CURRENT_HANDOFF、pro8-cast-next-requirements/implementation 及相关 design/reference/acceptance 文档，读取前序实际验收报告和已集成 commit。检查 git status、worktree、分支及远端，确认前置门禁与真实差异；使用从经审计前序提交创建的独立 codex/cast-phase-N Worktree，不修改其他会话目录，不自动合并或推送。若核心前置未通过，先报告阻塞并只完成安全独立的准备工作，不宣称完成。根据本阶段需求 ID 与验收 Txx 定位现有实现，优先增量修改，先写最小计划和影响范围，执行代码与测试。不得擅自扩展范围、引入重型依赖、重写协议/框架或更改包身份；双端协议变更必须一起提交，明确能力协商与不兼容处理。性能与包大小按阶段门禁执行，按同机三轮及预算报告。Phase 1 → Phase 2 采用实施计划列出的准入，T02 有声锁屏、T04 和 T30 的余项按验收矩阵手测接续。P2 失败不进入正式包。禁止 Wi-Fi/公网/外设透传/业务文件传输/后台视频和小窗。只读或明确授权测试；危险操作需用户确认。完成后创建本阶段实际结果文档，追加 CURRENT_HANDOFF，报告需求、用例、变更、构建/产物签名版本/哈希/体积、性能、已通过/失败/未测/阻塞、回退与下一阶段门禁。不跳阶段、不自动提交无关文件、不 force push。
 ```
 
 ## 5. 各阶段附加指令
@@ -45,7 +45,7 @@ git worktree add -b codex/cast-phase-0 ../aico-deck-cast-p0 "$BASE_COMMIT"
 | 阶段 | 在通用提示词末尾附加 |
 |---|---|
 | 1 | 先审计 VC2 帧格式与现有 stop/重连、DUMP、reverse 所有权；冻结最小协议扩展；测试过期输入、release-all、主动退出抑制、队列上限、只读。不要提前实现 Control Deck/终端。 |
-| 2 | 按实施计划核对 Phase 2 准入，T04/T30 当前余项在本阶段验收补齐。原生操作中心、视口模型与逆坐标、仅观看、来源、现有画质档、声音开关；禁止 WebView/overlay；真机检查黑边和控件透传。 |
+| 2 | 按实施计划核对 Phase 2 准入，T02 有声锁屏、T04 和 T30 的余项在本阶段验收补齐。原生操作中心、视口模型与逆坐标、仅观看、来源、现有画质档、声音开关；禁止 WebView/overlay；真机检查黑边和控件透传。 |
 | 3 | 统一手势与虚拟键鼠；真实中文/Emoji、组合键、剪贴板防回环、输入法遮挡；不做物理外设。 |
 | 4 | 标准档及文本/自动档、真实扩展屏、Mac 窗口与音画焦点；60 FPS 未经门禁不上线；重启关机实操须用户确认。 |
 | 5 | 无视频 USB 控制会话、类型化动作、Launcher 应用直达、配置及 Control Deck；先评估独立入口而非大框架，不实现任意 shell。 |

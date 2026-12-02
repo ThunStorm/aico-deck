@@ -2,6 +2,10 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-02 · Aico Deck Cast Phase 1 集成
+
+用户批准集成当前 0.3.4/7。本地 `dev/deck` 从 `414c06d` 快进至 `5a2f761`，包含 `3558069` 双端源码，冻结 VC2 v1 / `0x000f`。主工作树已有交接和历史验收记录已保留。Phase 2 基于包含本节和冻结记录的集成提交创建独立 Worktree。X08A 亮屏锁屏的视频停止与显式重进三轮通过，T02 有声锁屏、T04 撤权复验、T30 量化与长稳纳入 [Phase 2 手测接续](acceptance/pro8-cast-next-acceptance.md#phase-2-手测接续)。
+
 ## 2026-12-02 · Aico Deck Cast Phase 1 候选
 
 获批后 Phase 0 已集成到本地 `dev/deck` 的 `414c06d`，Phase 1 在独立分支 `codex/cast-phase-1` 和 `aico-deck-cast-p1` 开发。候选提交 `3effdef` 的双端 0.3.3/6 实现新版协商、前台停止、有限重连、过期输入丢弃和有界本地诊断。X08A 924 已同签名升级并回拉一致，Mac 在原固定路径运行候选。合成源三轮两版均为 30.00 FPS，真机 30 轮重进无持续资源增长；退出综合回读有 11 轮超过 3 秒，待拆分计时。
@@ -27,6 +31,22 @@ macOS 已确认旧录屏授权的签名要求与 0.3.3 不匹配，真实桌面�
 `3558069` 已以原证书部署到主工作树 `Build`，协议帧保持。X08A 三轮熄屏亮屏和系统设置返回均要求手动重连；独立 Surface 销毁和无 `DUMP` 进程启动拒绝均已实测。Mac 输入改用独立 Quartz 事件源；真机拖拽撤权约 0.39 秒关闭媒体，Quartz 左键回读为松开，Cocoa 目标仍未收到 `UP`。授权已恢复，0.3.4/7 实测画面、音频、触控正常。多显示器鼠标现象仍待双显示器环境。回退副本、哈希与实测细节见 [0.3.4 验收](acceptance/pro8-cast-next-phase-1-results.md#2026-12-02--0347-会话收尾候选)。
 
 用户确认 T04、T30 一并移至 Phase 2 验收，取消这两项的启动门禁。T04 保留 0.3.4 拖拽撤权后无目标抬手的结论，T30 保留用户手测通过、量化待补的状态。Phase 2 仍待 T02 独立锁屏复验、其余准入核验、双端协议冻结和 Phase 1 集成。采样与当前门禁见 [下一阶段验收与 T30 采样](acceptance/pro8-cast-next-phase-1-results.md#2026-12-02--下一阶段验收与-t30-采样)。
+
+## 2026-12-02 · Aico Deck Cast Phase 2 准入审计
+
+Phase 1 的 0.3.4/7 对应源码 `3558069`，验收与计划最新提交 `5a2f761` 仍仅在独立分支。本地 `dev/deck` 为 `414c06d`，GitHub 为 `3e6612c`。已核对在装双端与隔离重建源码一致，重跑 VC2 传输与 30 轮合成重进通过。X08A 924 亮屏 Mico 锁屏三轮的 Mac 媒体断开均在 0.35 秒内，Pro 8 视频层在 1.14 秒内消失，保持停止并可显式重进。锁屏前试音未取得活动 AudioTrack，锁屏的有声音频释放仍待复验。设备已恢复原熄屏与 USB 映射。
+
+Phase 2 暂缓，等待 T02 收口、VC2 双端契约冻结及用户批准集成 Phase 1。T04、T30 按既定决定在 Phase 2 验收。候选分支和路径空闲，创建时以核对过的集成提交为准。包体、取证和后续需求矩阵见 [Phase 2 准入审计](acceptance/pro8-cast-next-phase-2-results.md)。
+
+## 2026-12-02 · Aico Deck Cast Phase 1 准入复核
+
+Phase 0 的 0.3.1 已在 X08A 924 关闭窗口触控和保持 USB 时手动重进两项核心阻塞，0.3.2 又完成窗口填充、尺寸变化触控及关窗回整屏专项复验。本轮核对设备在装 0.3.2/5 及真实产物，隔离重建双端并验证签名。APK 25,003 B，Mac ZIP 145,238 B，Mac App 磁盘占用 436 KiB。完整真机证据按版本保留，仍缺物理拔插首帧计时、同拍延迟和音画偏移的原始量化数据。
+
+Phase 0 分支为 `414c06d`，最新双端源码为 `02162f9`，本地 `dev/deck` 仍为 `28557d0`，远端为 `3e6612c`。待获准集成本地 `dev/deck` 后，从实际集成提交创建 Phase 1 分支和 Worktree。当前会话保留，Phase 1 未改源码。需求与用例、最新 VC2 格式差异和 Phase 2 启动条件见 [Phase 1 准入审计](acceptance/pro8-cast-next-phase-1-results.md)。
+
+## 2026-12-01 · Aico Deck Cast Phase 1 准入审计
+
+Phase 1 暂缓。Phase 0 最新提交 `34c72f5` 已纳入用户手测，但仍仅在 `codex/cast-phase-0`。本地 `dev/deck` 为规范提交 `28557d0`，GitHub `dev/deck` 回查为 `3e6612c`。真手指整屏操作和五轮拔插有通过回报，指定窗口触控及保持 USB 时退出后手动重进均失败。拔插首帧、同拍延迟、声光偏移待量化，Launcher 共存证据不完整。已核对 X08A 924 在装 APK、复算 H0/H1 三轮数据并重建 Phase 0 双端，签名通过；正式 APK 25,003 B，Mac ZIP 136,425 B。Phase 0 关闭核心缺陷、完成回归并经批准集成后，从核对过的集成提交创建 `codex/cast-phase-1` 和 `aico-deck-cast-p1`。本轮只更新验收与交接。证据、VC2 现状、T02–T06/T30/T31 验收准备和 Phase 2 启动条件见 [Phase 1 准入审计](acceptance/pro8-cast-next-phase-1-results.md)。
 
 ## 2026-11-30 历史产物
 
