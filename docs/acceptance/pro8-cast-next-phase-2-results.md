@@ -21,8 +21,8 @@
 
 | 产物 | 0.3.4/7 原件 | 0.4.0/8 | 增量 |
 |---|---:|---:|---:|
-| [APK](../../android/cast/build/aico-cast-pro8.apk) · `local.aicodeck.pro8.cast` | 29,099 B | 37,291 B | +8,192 B |
-| [Mac ZIP](../../mac/cast/build/aico-cast-mac.zip) · `local.aicodeck.mac.cast` | 163,479 B | 167,871 B | +4,392 B |
+| [APK](../../../aico-deck/Build/aico-cast-pro8.apk) · `local.aicodeck.pro8.cast` | 29,099 B | 37,291 B | +8,192 B |
+| [Mac ZIP](../../../aico-deck/Build/aico-cast-mac.zip) · `local.aicodeck.mac.cast` | 163,479 B | 167,871 B | +4,392 B |
 | Mac App 磁盘占用 | 480 KiB | 500 KiB | +20 KiB |
 
 候选 APK SHA-256 `0bbd3df0e314f2d53b3a7b80028cc7f2e7f6d4584bec6361b87e10734881e72b`，Mac ZIP `937867f5696aa32611409c67f9ea49db5a692790f92f7ffbb1e5e9fa1b4fa0db`。验签、ZIP、脚本语法、`git diff --check`、Java 视口测试通过。`javac -Xlint:all` 提示为既有沉浸式 API 弃用及既有 IOException 的 serialVersionUID。动态库列表与 Phase 1 相同。
@@ -31,7 +31,7 @@
 
 ### 真机回归与待手测
 
-下表绑定同签名安装的 0.4.0/8。ADB 手势注入和 Cocoa 回执单列为实机自动化证据；实体触摸、光学同拍和物理拔插另验。原始采样见 [Phase 2 本地证据](../../android/cast/build/phase-2-evidence/)。
+下表绑定同签名安装的 0.4.0/8。ADB 手势注入和 Cocoa 回执单列为实机自动化证据；实体触摸、光学同拍和物理拔插另验。原始采样见 [Phase 2 本地证据](../../../aico-deck-cast-p2/android/cast/build/phase-2-evidence/)。
 
 | 用例 | 结果 |
 |---|---|
@@ -67,15 +67,17 @@
 
 最终签名候选连续运行 1,800.7 秒，31 个采样均显示呈现时间持续推进，实际呈现中位数 30.00 FPS（29.69–30.08），Android PSS 32.15 MiB（32.08–32.42），Mac RSS 51.31 MiB（50.00–55.23）。Mac 测试主机日志只有一次连入状态，期间未记录重连。原始数据见 `endurance-result.txt`、`endurance-host.txt` 和每次独立采样。两小时、真实动态／静态与音乐共存的长稳场景仍纳入后续实测。
 
-### 后续现场验收和 Phase 3 启动
+### 集成决定与 Phase 3 启动
+
+2026-12-02 用户批准将当前 0.4.0/8 交付集成到本地 `dev/deck`，已快进至 `c4afe21`。核对固定入口的 APK、Mac ZIP 和 Mac App 可执行文件与阶段交付一致。T03、T04、T07、T08、T30 的现场余项纳入 [Phase 3 验收接续](pro8-cast-next-acceptance.md#phase-3-验收接续)。本报告保留已通过、未测和历史失败的判定。
 
 以 X08A 924 和本节签名产物为准补齐现场用例。T03 做五次 USB 实体拔插并逐轮记录 ADB 在线至首帧，目标 ≤5 秒。T04 拖拽中撤销 Mac 辅助功能、恢复授权及复核输入，沿用 [手测接续](pro8-cast-next-acceptance.md#phase-2-手测接续)。T08 使用实体屏检验手指触控、Retina 与负坐标显示器，覆盖四角、裁切和工具区，并复查操作中心的实际呈现响应。T30 用手机同拍取画面、触控各至少 30 组，判定 P95 ≤150 ms 和 ≤200 ms，保留可复算的声画偏移和长稳证据。
 
-Phase 3 以双端候选通过本阶段验收并获准集成后的实际提交为基线。先核对 R01.01–07、R04.01/02、R05.01、R07.02 的核心用例及 T02、T04、T30、T31 结果。P0 缺口关闭后，另从已集成提交建立 Phase 3 Worktree。虚拟键鼠、修饰键、输入法和剪贴板继续归 Phase 3。
+Phase 3 可从包含双端候选和本次验收调整的实际集成提交创建 Worktree。上述现场余项留在 Phase 3 验收流程，均不作为启动门禁。虚拟键鼠、修饰键、输入法和剪贴板继续归 Phase 3。
 
 ### 本地回退
 
-最终候选已放入主工作树固定 `Build` 入口。恢复时先正常退出该 Mac 应用，等待其自有 USB reverse 清理，再从 [配套回退目录](../../android/cast/build/phase-2-evidence/rollback/) 恢复原 `Aico Deck Cast.app`，并将同证书的 `aico-cast-pro8-0.3.4-code8.apk` 覆盖到 X08A。该 APK 保留 0.3.4 版本名与代码，只将 versionCode 提高到 8 以便覆盖 924 user 安装；回退后核对两端版本、权限、画面与触控。
+最终候选已放入主工作树固定 `Build` 入口。恢复时先正常退出该 Mac 应用，等待其自有 USB reverse 清理，再从 [配套回退目录](../../../aico-deck-cast-p2/android/cast/build/phase-2-evidence/rollback/) 恢复原 `Aico Deck Cast.app`，并将同证书的 `aico-cast-pro8-0.3.4-code8.apk` 覆盖到 X08A。该 APK 保留 0.3.4 版本名与代码，只将 versionCode 提高到 8 以便覆盖 924 user 安装；回退后核对两端版本、权限、画面与触控。
 
 ## 历史准入记录
 
@@ -124,7 +126,7 @@ Git 对象连通性、Phase 1 提交差异空白检查通过。提交历史可�
 
 `python3 mac/cast/tests/session.py` 通过，30 轮合成重进从 HELLO 到首帧 0.013–0.106 秒，STOP 至 socket 关闭在脚本三位小数精度下均为 0.000 秒。此前 Phase 1 的 30 轮真实 USB 退出重进及 0.3.2/0.3.3 同机三轮结果仍归前序版本。Phase 2 候选的全链路回归、同机三轮性能和包体增量待实施后测量。
 
-## Phase 2 实施与 Phase 3 启动条件
+## 历史实施范围与初始门禁
 
 从包含 `3558069` 双端源码、`5a2f761` 验收调整和本次冻结记录的实际集成提交创建独立分支与 Worktree。实施范围按下表验收，后续手测需覆盖 T02 有声锁屏。
 
@@ -136,4 +138,4 @@ Git 对象连通性、Phase 1 提交差异空白检查通过。提交历史可�
 | R04.01/02 · T10，R05.01 · T11 | 接入已有标准与省资源档、显示器/窗口/现有扩展屏统一候选、投屏声音开关。验证新 CONFIG 与首帧后恢复输入，切源和退出清旧音频。 |
 | R07.02 · T05；T00/T02/T03/T06/T30/T31 | 诊断摘要按需显示，核对采集、编码、传输、解码和呈现口径。执行双端回归、同机三轮资源与包体对照、真实手势、长稳，以及同拍画面/触控 P95 与音画偏移补验。 |
 
-Phase 3 启动前以已集成的 Phase 2 交付为基线，要求本阶段 P0 用例及真机坐标、黑边、控件隔离、仅观看、来源切换和音频开关通过，完成 T02 有声锁屏、T04 当阶段输入释放复验、T30 量化和 T31 范围复核。修饰键等 Phase 3 输入用例仍随既定阶段验证。
+集成前曾将上述现场余项列为 Phase 3 启动前置。当前安排见 [集成决定与 Phase 3 启动](#集成决定与-phase-3-启动)。修饰键等 Phase 3 输入用例继续随既定阶段验证。

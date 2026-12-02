@@ -2,13 +2,19 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
-## 2026-12-02 · Aico Deck Cast Phase 2 候选 0.4.0/8
+## 2026-12-02 · Aico Deck Cast Phase 2 集成 0.4.0/8
+
+用户批准将当前交付集成本地 `dev/deck`，已从 `70eb65d` 快进至 Phase 2 验收提交 `c4afe21`，包含双端源码 `d94d819`、`e628312`。固定 `Build` 内的 Android APK 与 Mac ZIP 已逐字节比对通过，保留原签名产物及阶段证据。
+
+T03 实体拔插、T04 拖拽撤权、T07 操作中心实显响应、T08 实体屏触控及跨屏坐标、T30 同拍量化及两小时长稳转入 [Phase 3 验收接续](acceptance/pro8-cast-next-acceptance.md#phase-3-验收接续)，均不作为 Phase 3 启动门禁。后续从含本节和验收调整的实际集成提交创建独立 Worktree。以下段落保留集成前状态。
+
+## 2026-12-02 · Aico Deck Cast Phase 2 候选 0.4.0/8（集成前）
 
 以本地 `dev/deck` 的集成提交 `70eb65d` 为基线，沿用 `codex/cast-phase-2` 与独立 Worktree。双端候选为 `d94d819` 加 `e628312`。X08A 924 同签名更新并回拉一致，Mac 原签名和固定 `Build/Aico Deck Cast.app` 已复用。原生操作中心、视口、仅观看、显示器／窗口／扩展屏、20/30 FPS 档、声音开关与诊断均已实现。Phase 2 代码保留在独立分支。
 
 X08A 真机回执覆盖工具防透传、设置保留、视口与黑边、仅观看与恢复、切档、扩展屏、诊断、静音和有声锁屏。标准合成源同机三轮实显中位数 30.00 FPS，Android 活动 PSS 29.05 MiB，较 0.3.4 增加 1.32 MiB。最终签名候选 30 轮退出和显式重进通过，连续投屏 30 分钟的 31 次实显采样为 29.69–30.08 FPS。APK 为 37,291 B（+8,192 B），Mac ZIP 为 167,871 B（+4,392 B）。验收与回退详见 [Phase 2 实施结果](acceptance/pro8-cast-next-phase-2-results.md)。
 
-Phase 3 暂缓。关闭 T03 实体拔插、T04 拖拽撤权、T08 实体多屏负坐标及 T30 同拍量化等现场缺口，经批准集成 Phase 2 后，以实际集成提交开新 Worktree。
+当时计划在关闭 T03 实体拔插、T04 拖拽撤权、T08 实体多屏负坐标及 T30 同拍量化后启动 Phase 3。当前安排以上方集成记录为准。
 
 ## 2026-12-02 · Aico Deck Cast Phase 1 集成
 
