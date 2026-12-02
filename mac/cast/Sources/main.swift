@@ -25,14 +25,16 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var choices: [String: CastSource] = [:]
     private var working = false
     private var message = "等待 USB 连接"
-    private var low = false
+    private var quality: CastQuality = .standard
+    private var localOutput = MacLocalOutput()
+    private var powerAlert: NSAlert?
+    private let desktopActions = MacCastActions()
     private let diagnostics = CastDiagnostics()
     private var choicesGeneration: UInt64?
     private var offeredExtension = false
     private var wantsControl = true
     private var virtualDisplay: NSObject?
     private var virtualID: CGDirectDisplayID?
-    private var virtualSize: CGSize?
     private var qaMode: String?
     private var testTimer: Timer?
     private var termSignal: DispatchSourceSignal?
@@ -75,14 +77,14 @@ final class CastApp: NSObject, NSApplicationDelegate {
         #endif
         if CommandLine.arguments.contains("--test-pattern") {
             qaMode = "pattern"
-            low = CommandLine.arguments.contains("--low")
+            quality = CommandLine.arguments.contains("--low") ? .low : .standard
             begin(.pattern)
             return
         }
         #if CAST_QA
         if let test = ["desktop", "window", "extend", "switch"].first(where: { CommandLine.arguments.contains("--test-" + $0) }) {
             qaMode = test
-            low = CommandLine.arguments.contains("--low")
+            quality = CommandLine.arguments.contains("--low") ? .low : .standard
             if test == "extend" { chooseExtension() }
             else { runDesktopProbe(windowOnly: test == "window") }
             return
@@ -109,7 +111,21 @@ final class CastApp: NSObject, NSApplicationDelegate {
             add("选择 Mac 窗口…", #selector(chooseWindow))
             menu.addItem(.separator())
             add("触屏控制", #selector(toggleControl)).state = wantsControl ? .on : .off
-            add("低负载画质（20 fps）", #selector(toggleQuality)).state = low ? .on : .off
+            let qualityMenu = NSMenu()
+            let item = add("投屏画质", nil)
+            menu.setSubmenu(qualityMenu, for: item)
+            item.isEnabled = true
+            for option in CastQuality.allCases {
+                let choice = NSMenuItem(title: option.title, action: #selector(chooseQuality(_:)), keyEquivalent: "")
+                choice.target = self
+                choice.tag = Int(option.rawValue)
+                choice.state = option == quality ? .on : .off
+                qualityMenu.addItem(choice)
+            }
+            if stream != nil && (localOutput.isMutedByCast || localOutput.canMute) {
+                add(localOutput.isMutedByCast ? "恢复 Mac 本机出声" : "静音 Mac 本机输出",
+                    #selector(toggleLocalOutput))
+            }
         }
         menu.addItem(.separator())
         add("导出本地诊断…", #selector(exportDiagnostics))
@@ -125,8 +141,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
         return item
     }
 
-    @objc private func toggleQuality() {
-        low.toggle()
+    @objc private func chooseQuality(_ item: NSMenuItem) {
+        guard let next = CastQuality(rawValue: UInt8(clamping: item.tag)), next != quality else { return }
+        quality = next
         if let current, host != nil { install(current) }
         rebuild()
     }
@@ -135,7 +152,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         wantsControl.toggle()
         if let current, host != nil {
             let allowed = canControl(prompt: true)
-            host?.select(current, mode: VideoMode(size: current.size, low: low),
+            host?.select(current, mode: VideoMode(size: current.size, quality: quality),
                          allowControl: allowed, reason: "正在应用触控设置…")
         }
         rebuild()
@@ -166,13 +183,20 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     @objc private func displayChanged() {
         guard host != nil, !working, qaMode == nil else { return }
-        if let virtualID, CGDisplayIsActive(virtualID) != 0, CGDisplayBounds(virtualID).size == virtualSize {
-            host?.releaseInput()
-        } else if case .screen(let screen) = current,
-                  CGDisplayIsActive(screen.displayID) != 0, CGDisplayBounds(screen.displayID).size == screen.frame.size {
-            host?.releaseInput()
-        } else if case .screen = current {
-            install(nil, reason: "显示器已变化，请重新选择来源")
+        guard case .screen(let screen) = current else { return }
+        let id = screen.displayID
+        guard CGDisplayIsActive(id) != 0 else {
+            returnToMirror(reason: "显示器已断开，正在恢复镜像…", resumed: "显示器已断开，已恢复镜像")
+            return
+        }
+        host?.releaseInput()
+        if CGDisplayBounds(id).size != screen.frame.size {
+            runChoice {
+                let updated = try await self.shareable().displays.first(where: { $0.displayID == id })
+                try Task.checkCancellation()
+                if let updated { self.install(.screen(updated), reason: "正在同步显示器尺寸…") }
+                else { self.returnToMirror(reason: "正在恢复镜像…", resumed: "已恢复镜像") }
+            }
         }
     }
 
@@ -226,7 +250,14 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
         virtualDisplay = display
         virtualID = id
-        runChoice(onFailure: onFailure) {
+        runChoice(onFailure: { [weak self] reason in
+            guard let self else { return }
+            if self.virtualID == id { self.releaseExtension() }
+            if let onFailure { onFailure(reason) }
+            else if let previous = self.current?.displayID, CGDisplayIsActive(previous) == 0 {
+                self.returnToMirror(reason: reason, resumed: "扩展屏不可用，已恢复镜像")
+            }
+        }) {
             var configuredResolution = false
             for _ in 0..<12 {
                 if !configuredResolution,
@@ -253,8 +284,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 let content = try await self.shareable()
                 try Task.checkCancellation()
                 if let screen = content.displays.first(where: { $0.displayID == id }),
-                   !screen.frame.isEmpty, CGDisplayIsInMirrorSet(id) == 0 {
-                    self.virtualSize = CGDisplayBounds(id).size
+                   !screen.frame.isEmpty, CGDisplayIsInMirrorSet(id) == 0,
+                   CGDisplayIsActive(physicalPrimary) != 0, CGMainDisplayID() == physicalPrimary {
                     #if CAST_QA
                     if self.qaMode == "extend" {
                         guard let target = self.nsScreen(id) else { throw CastError("扩展屏未出现在 NSScreen") }
@@ -267,8 +298,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 }
                 try await Task.sleep(for: .milliseconds(250))
             }
-            self.releaseExtension()
-            throw CastError("扩展屏配置未就绪")
+            throw CastError("扩展屏不可用：未能保留原主显示器")
         }
     }
 
@@ -276,7 +306,6 @@ final class CastApp: NSObject, NSApplicationDelegate {
         extensionTimeout?.cancel()
         extensionTimeout = nil
         virtualID = nil
-        virtualSize = nil
         virtualDisplay = nil
     }
 
@@ -324,7 +353,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private func options() async throws -> [SourceOption] {
         let content = try await shareable()
         let screens = content.displays.map { display in
-            let name = nsScreen(display.displayID)?.localizedName ?? "显示器"
+            let label = nsScreen(display.displayID)?.localizedName ?? ""
+            let name = label.isEmpty ? "显示器 \(display.displayID)" : label
             let prefix = display.displayID == virtualID ? "扩展屏" : "全屏"
             return SourceOption(source: .screen(display), title: prefix + " · " + name)
         }
@@ -349,11 +379,24 @@ final class CastApp: NSObject, NSApplicationDelegate {
             choices = Dictionary(options.map { ($0.source.key, $0.source) }, uniquingKeysWith: { first, _ in first })
             choicesGeneration = generation
             offeredExtension = virtualID == nil && !options.isEmpty && qaMode == nil
-            var rows: [[String: Any]] = options.map {
-                ["id": $0.source.key, "title": String($0.title.prefix(220)), "selected": $0.source.key == current?.key]
+            let enhanced = host?.offersReceiverFeatures(generation) == true
+            let favorites = UserDefaults.standard.stringArray(forKey: "castFavoriteSources") ?? []
+            var rows: [[String: Any]] = options.map { item in
+                var row: [String: Any] = ["id": item.source.key, "title": String(item.title.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(150)),
+                                           "selected": item.source.key == current?.key]
+                if enhanced {
+                    row["group"] = item.source.isWindow ? 2 : item.source.displayID == virtualID ? 1 : 0
+                    if case .window(let window) = item.source {
+                        row["app"] = String((window.owningApplication?.bundleIdentifier ?? "").prefix(100))
+                    }
+                    row["favorite"] = item.source.favoriteKey.map(favorites.contains) ?? false
+                    row["pinnable"] = item.source.favoriteKey != nil &&
+                        (item.source.isWindow || item.source.displayID != virtualID)
+                }
+                return row
             }
             if offeredExtension {
-                rows.insert(["id": "extension", "title": "扩展屏 · 启用现有扩展模式", "selected": false], at: 0)
+                rows.insert(["id": "extension", "title": "启用独立扩展屏", "selected": false, "group": 1], at: 0)
             }
             let data = (try? JSONSerialization.data(withJSONObject: rows)) ?? Data("[]".utf8)
             host?.sendSources(data, generation: generation)
@@ -366,7 +409,11 @@ final class CastApp: NSObject, NSApplicationDelegate {
             offeredExtension = false
             activateExtension { [weak self] reason in
                 guard let self, self.operationID == id, self.host?.isCurrent(generation) == true else { return }
-                self.install(self.current, reason: reason)
+                if let display = self.current?.displayID, CGDisplayIsActive(display) == 0 {
+                    self.returnToMirror(reason: reason, resumed: "扩展屏不可用，已恢复镜像")
+                } else {
+                    self.install(self.current, reason: reason)
+                }
             }
             return
         }
@@ -374,11 +421,91 @@ final class CastApp: NSObject, NSApplicationDelegate {
             install(current, reason: "该来源已失效")
             return
         }
-        if case .window(let window) = source, host?.allowsInput(generation) == true,
-           canControl(prompt: false), let pid = window.owningApplication?.processID {
-            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        if case .window(let window) = source {
+            guard CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID) != nil else {
+                install(current, reason: "窗口已关闭或最小化")
+                return
+            }
+            if host?.allowsInput(generation) == true, canControl(prompt: false),
+               let pid = window.owningApplication?.processID {
+                NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+            }
+        } else if let id = source.displayID, CGDisplayIsActive(id) == 0 {
+            install(current, reason: "显示器已断开")
+            return
         }
         startOrSwitch(source)
+    }
+
+    @objc private func toggleLocalOutput() {
+        guard stream != nil else { return }
+        if !localOutput.toggle() { alert("无法切换本机出声", "当前 Mac 音频输出不支持静音或已由系统静音。") }
+        rebuild()
+    }
+
+    private func receiverAction(_ action: UInt8, id: UUID, generation: UInt64, sequence: UInt64) {
+        guard operationID == id, let host, host.isCurrent(generation) else { return }
+        func reply(_ result: UInt8) {
+            diagnostics.record("receiver_action", ["action": Int(action), "result": Int(result)])
+            host.replyAction(result, sequence: sequence, generation: generation)
+        }
+        guard powerAlert == nil, !working, let current,
+              host.allowsAction(generation), canControl(prompt: false),
+              CGPreflightScreenCaptureAccess() else { reply(1); return }
+
+        switch action {
+        case 1:
+            guard let key = current.favoriteKey, current.displayID != virtualID || current.isWindow
+            else { reply(2); return }
+            var keys = UserDefaults.standard.stringArray(forKey: "castFavoriteSources") ?? []
+            if let index = keys.firstIndex(of: key) { keys.remove(at: index) }
+            else { keys.insert(key, at: 0) }
+            UserDefaults.standard.set(Array(keys.prefix(24)), forKey: "castFavoriteSources")
+            reply(0)
+        case 2:
+            reply(MacCastActions.shortcut(103) ? 0 : 2) // F11, Show Desktop
+        case 3, 5, 6:
+            let url: URL?
+            switch action {
+            case 3: url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+            case 5: url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+            default: url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")
+            }
+            guard let url, FileManager.default.fileExists(atPath: url.path) else { reply(2); return }
+            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
+                DispatchQueue.main.async { reply(error == nil ? 0 : 2) }
+            }
+        case 4:
+            reply(desktopActions.activate(source: current) ? 0 : 2)
+        case 7...10:
+            reply(desktopActions.changeWindow(action, source: current, extensionID: virtualID) ? 0 : 2)
+        case 11:
+            if !MacCastActions.shortcut(12, flags: [.maskControl, .maskCommand]) { reply(2) }
+        case 12, 13:
+            host.setPowerConfirmation(true)
+            let restart = action == 12
+            let dialog = NSAlert()
+            dialog.messageText = restart ? "确定重新启动这台 Mac？" : "确定关闭这台 Mac？"
+            dialog.informativeText = "请先保存打开的文件。继续后将结束投屏，并打开 macOS 的确认窗口。"
+            dialog.alertStyle = .warning
+            dialog.addButton(withTitle: "取消").keyEquivalent = "\r"
+            dialog.addButton(withTitle: "继续").keyEquivalent = ""
+            powerAlert = dialog
+            NSApp.activate(ignoringOtherApps: true)
+            let approved = dialog.runModal() == .alertSecondButtonReturn
+            powerAlert = nil
+            host.setPowerConfirmation(false)
+            guard operationID == id, host.allowsAction(generation), AXIsProcessTrusted() else { return }
+            guard approved else { reply(3); return }
+            stop("已停止投屏，等待 macOS 系统确认")
+            if !MacCastActions.showPowerDialog(restart: restart) {
+                alert("无法打开系统确认", "请检查 macOS 的自动化权限，或使用 Mac 的苹果菜单。")
+            }
+        case 14:
+            reply(localOutput.toggle() ? 0 : 2)
+            rebuild()
+        default: break
+        }
     }
 
     private func startOrSwitch(_ source: CastSource) {
@@ -397,7 +524,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
         if let virtualID, source?.displayID != virtualID { releaseExtension() }
         if let host {
-            host.select(source, mode: VideoMode(size: source?.size ?? .zero, low: low),
+            host.select(source, mode: VideoMode(size: source?.size ?? .zero, quality: quality),
                         allowControl: canControl(prompt: false), reason: reason)
         }
         rebuild()
@@ -430,7 +557,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 }
                 current = source
                 if let displayID = source.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
-                let defaultMode = VideoMode(size: source.size, low: low)
+                let defaultMode = VideoMode(size: source.size, quality: quality)
                 #if CAST_QA
                 let mode = testProfile ?? defaultMode
                 if qaMode == "pattern" {
@@ -455,7 +582,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
                             if let generation, self.stream?.generation != generation || self.current == nil { return }
                             if self.qaMode != nil { print("TEST_CAPTURE_ERROR " + error.localizedDescription); fflush(stdout) }
                             if self.current?.isWindow == true { self.returnToMirror() }
-                            else { self.stop(error.localizedDescription) }
+                            else if self.working, self.virtualID != nil { return }
+                            else if let display = self.current?.displayID, CGDisplayIsActive(display) == 0 {
+                                self.returnToMirror(reason: "显示器已变化…", resumed: "显示器已恢复")
+                            } else { self.stop(error.localizedDescription) }
                         }
                     }, peerChanged: { [weak self] generation, activeSource, mode in
                         DispatchQueue.main.async {
@@ -466,11 +596,15 @@ final class CastApp: NSObject, NSApplicationDelegate {
                         DispatchQueue.main.async { self?.sendOptions(to: id, generation: generation) }
                     }, sourceSelected: { [weak self] key, generation in
                         DispatchQueue.main.async { self?.changeFromReceiver(key, id: id, generation: generation) }
-                    }, qualitySelected: { [weak self] low, generation in
+                    }, qualitySelected: { [weak self] quality, generation in
                         DispatchQueue.main.async {
                             guard let self, self.operationID == id, self.host?.isCurrent(generation) == true else { return }
-                            self.low = low
+                            self.quality = quality
                             self.install(self.current, reason: "正在切换投屏画质…")
+                        }
+                    }, actionRequested: { [weak self] action, generation, sequence in
+                        DispatchQueue.main.async {
+                            self?.receiverAction(action, id: id, generation: generation, sequence: sequence)
                         }
                     })
                 self.host = host
@@ -501,6 +635,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
         stream = nil
         sourceWatch?.cancel()
         extensionTimeout?.cancel()
+        if generation == nil {
+            dismissPowerAlert()
+            localOutput.restore()
+            desktopActions.clear()
+            rebuild()
+        }
         if generation == nil, virtualID != nil {
             extensionTimeout = Task {
                 try? await Task.sleep(for: .seconds(8))
@@ -513,6 +653,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         guard let generation, let source, let host else { return }
         let capture = CastStream(source: source, mode: mode, host: host, generation: generation)
         stream = capture
+        rebuild()
         captureTask = Task {
             do { try await capture.start() }
             catch {
@@ -531,7 +672,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled, stream === capture else { return }
-            guard let bounds = CastSource.windowBounds(window.windowID) else {
+            guard let bounds = CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID) else {
                 returnToMirror()
                 return
             }
@@ -545,7 +686,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
             }
             let refreshed = try? await shareable().windows.first(where: { $0.windowID == window.windowID })
             guard !Task.isCancelled, stream === capture else { return }
-            guard let refreshed, let latest = CastSource.windowBounds(window.windowID),
+            guard let refreshed, let latest = CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID),
                   CastSource.sameWindowSize(refreshed.frame.size, latest.size),
                   !CastSource.sameWindowSize(refreshed.frame.size, window.frame.size) else { continue }
             install(.window(refreshed), reason: "正在同步窗口尺寸…")
@@ -553,20 +694,23 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func returnToMirror() {
-        guard current?.isWindow == true else { return }
+    private func returnToMirror(reason: String = "窗口不可用，正在返回整屏…",
+                                resumed: String = "窗口不可用，已返回整屏") {
         let id = operationID
-        install(nil, reason: "窗口不可用，正在返回整屏…")
+        install(nil, reason: reason)
         windowFallback = Task {
-            let displays = (try? await shareable().displays) ?? []
-            guard !Task.isCancelled, operationID == id, current == nil else { return }
-            let available = displays.filter { $0.displayID != virtualID && CGDisplayIsActive($0.displayID) != 0 }
-            if let display = available.first(where: { $0.displayID == lastMirrorDisplayID })
-                ?? available.first(where: { $0.displayID == CGMainDisplayID() }) ?? available.first {
-                install(.screen(display), reason: "窗口不可用，已返回整屏")
-            } else {
-                install(nil, reason: "窗口不可用，暂无可用显示器")
+            for _ in 0..<6 {
+                let displays = (try? await shareable().displays) ?? []
+                guard !Task.isCancelled, operationID == id, current == nil else { return }
+                let available = displays.filter { $0.displayID != virtualID && CGDisplayIsActive($0.displayID) != 0 }
+                if let display = available.first(where: { $0.displayID == lastMirrorDisplayID })
+                    ?? available.first(where: { $0.displayID == CGMainDisplayID() }) ?? available.first {
+                    install(.screen(display), reason: resumed)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
             }
+            if !Task.isCancelled { install(nil, reason: "暂无可用显示器") }
         }
     }
 
@@ -631,7 +775,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
+    private func dismissPowerAlert() {
+        if let powerAlert, NSApp.modalWindow === powerAlert.window { NSApp.abortModal() }
+    }
+
     private func stop(_ next: String) {
+        dismissPowerAlert()
         operationID = UUID()
         operation?.cancel()
         operation = nil
@@ -644,6 +793,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         stream = nil
         host?.stop()
         host = nil
+        localOutput.restore()
+        desktopActions.clear()
         releaseExtension()
         current = nil
         choices = [:]

@@ -37,10 +37,10 @@ host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), d
         DispatchQueue.main.async { host.sendSources(Data("[]".utf8), generation: generation) }
     }, sourceSelected: { _, _ in
         DispatchQueue.main.async { host.select(.pattern, mode: mode, allowControl: false, reason: "switch") }
-    }, qualitySelected: { low, generation in
+    }, qualitySelected: { quality, generation in
         DispatchQueue.main.async {
             guard host.isCurrent(generation) else { return }
-            host.select(.pattern, mode: VideoMode(size: CGSize(width: 1280, height: 800), low: low),
+            host.select(.pattern, mode: VideoMode(size: CGSize(width: 1280, height: 800), quality: quality),
                         allowControl: false, reason: "quality")
         }
     })
@@ -284,6 +284,29 @@ def run(root):
             while peer.recv(65536):
                 pass
 
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HH", 1, 127))
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 127)
+            assert wait_frame(peer, epoch, 4)[12] == 0
+            for sequence, command, expected in [(1, 7, 0x20), (2, 8, 0x30), (3, 3, 0x18), (4, 4, 0)]:
+                write(peer, 15, control(epoch, generation, sequence) + bytes([command]))
+                current = struct.unpack(">Q", wait_frame(peer, epoch, 11)[:8])[0]
+                assert current > generation
+                assert wait_frame(peer, epoch, 4)[12] == expected
+                generation = current
+            write(peer, 21, control(epoch, generation - 1, 5) + b"\x0c")
+            write(peer, 21, control(epoch, generation, 4) + b"\x0d")
+            write(peer, 21, control(epoch, generation, 5) + b"\xff")
+            write(peer, 21, control(epoch, generation, 6) + b"\x0e")
+            assert wait_frame(peer, epoch, 21) == struct.pack(">QQB", generation, 6, 1)
+            peer.sendall(struct.pack(">BI", 21, 26))
+            while peer.recv(65536):
+                pass
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == 30
@@ -294,7 +317,7 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
-        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input framing and diagnostics checks")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions and diagnostics checks")
     finally:
         host.terminate()
         host.wait(timeout=5)

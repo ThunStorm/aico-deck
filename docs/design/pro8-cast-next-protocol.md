@@ -118,3 +118,17 @@ stateDiagram-v2
 | 19 CLIPBOARD | Mac → Pro 8 | 17–65,553 B，`u64 generation + u64 request_sequence + u8 status + text`。0 成功，有文本时对应拉取，空响应对应成功推送。1 禁用或不可操作，2 无可用文本或写入失败。 |
 
 键盘仅控制有效前台来源，对指定窗口核对应用与焦点窗口。安全文本框和系统安全输入拒绝键盘文本及剪贴板传送。文本走 Quartz Unicode，不临时改写 Mac 剪贴板。剪贴板两端默认关闭，启用后需点击明确的方向按钮，每个响应只接受当前代次和当前请求，接收更新不触发反向传送。诊断不记录正文。
+
+## 10. Phase 4 可选画质与 Mac 操作
+
+0.5.0 沿用 VC2 v1，新增可选能力 `0x0040`。OK 只回显协商交集。缺位时 SOURCES 沿用原字段，15 只接受旧指令，画质回退到标准或省资源，保留旧接收端输入和本地音频。Phase 4 的声音开关和音量由 Android 本地控制，AUDIO 帧格式保持原样。
+
+| ID | 方向 | 负载 |
+|---|---|---|
+| 8 SOURCES | Mac → Pro 8 | 本阶段可选 JSON 字段 `group`（0 显示器、1 扩展屏、2 窗口）、`app`（bundle ID）、`favorite` 和 `pinnable`。SELECT 仍只使用本代提供的瞬态 ID。 |
+| 15 RECEIVER_CONTROL | Pro 8 → Mac | 增加命令 7 文字优先、8 自动。两者沿用 RESET → CONFIG → 首帧。CONFIG flags 的 bit 4–5 为档位 0 标准、1 省资源、2 文字优先、3 自动。自动档内部变更保持当前分辨率和来源代次。 |
+| 21 MAC_ACTION | Pro 8 → Mac | 25 B，控制头 + `u8 action`。1 切换当前常用来源，2 显示桌面，3 调度中心，4 切换/激活应用，5 访达，6 Safari，7 移入扩展屏，8 最大化，9 最小化，10 恢复，11 锁屏，12 请求重新启动确认，13 请求关机确认，14 切换 Mac 本机静音。 |
+| 21 MAC_ACTION | Mac → Pro 8 | 17 B，`u64 generation \\| u64 request_sequence \\| u8 result`。0 请求已接受，1 只读或权限不足，2 来源或系统能力无法执行，3 Mac 用户取消。锁屏和确认后的电源操作结束会话。 |
+| 22 VIDEO_PRESSURE | Mac → Pro 8 | 10 B，`u64 generation \\| u8 congested \\| u8 reduced`，两个状态字节均为 0/1。仅在状态转变时推送。 |
+
+MAC_ACTION 受既有认证、序号与代次校验，要求已发 CONFIG、可控、未切源且辅助功能仍有效。Mac 按动作再次检查来源、拓扑与窗口可见性。重启及关机先由接收端显式确认请求，再由 Mac 本机确认；Mac 确认期间冻结该会话的远程输入，继续前关闭投屏并请求 macOS 原生对话框。

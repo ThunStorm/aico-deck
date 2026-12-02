@@ -17,6 +17,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -25,12 +28,18 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ListView;
+import android.widget.SeekBar;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.Locale;
 import java.util.UUID;
 
 import org.json.JSONArray;
@@ -50,7 +59,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
-    private Button retry, launchTools, adjustDone, watch, quality, soundButton;
+    private Button retry, launchTools, adjustDone, watch, quality, soundButton, macButton;
     private LinearLayout tools;
     private SharedPreferences prefs;
     private final CastViewport viewport = new CastViewport();
@@ -62,7 +71,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         setToolsOpen(false);
     };
     private boolean toolsOpen, toolLeft, sound, adjusting, choosingSource;
-    private boolean supported, macControl, receiverWatch, low;
+    private static final String[] QUALITY = {"标准", "省资源", "文字优先", "自动"};
+    private static final int[] QUALITY_COMMAND = {4, 3, 7, 8};
+    private boolean supported, macControl, receiverWatch, congested, reduced;
+    private int qualityMode, volume;
+    private long actionRequest;
     private int toolOpacity, adjustPointers;
     private float adjustX, adjustY, adjustDistance;
     private TextView watchOnly;
@@ -103,6 +116,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         toolOpacity = prefs.getInt("toolsOpacity", 224);
         if (toolOpacity != 184 && toolOpacity != 246) toolOpacity = 224;
         sound = prefs.getBoolean("sound", true);
+        volume = Math.max(0, Math.min(100, prefs.getInt("volume", 100)));
         inputMode = Math.max(0, Math.min(2, prefs.getInt("inputMode", TouchControls.DIRECT)));
         pointerSpeed = readSpeed("pointerSpeed");
         wheelSpeed = readSpeed("wheelSpeed");
@@ -336,12 +350,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         tool("视口", () -> chooseViewport());
         quality = tool("画质", () -> chooseQuality());
         watch = tool("仅观看", () -> configure(receiverWatch ? 2 : 1, "正在应用观看设置…"));
-        soundButton = tool("声音", () -> {
-            sound = !sound;
-            prefs.edit().putBoolean("sound", sound).apply();
-            if (session != null) session.setSound(sound);
-            updateToolLabels();
-        });
+        soundButton = tool("声音", this::chooseSound);
+        macButton = tool("Mac 操作", this::chooseMacAction);
         tool("诊断", () -> openDiagnostics());
         tool("工具设置", () -> chooseToolSettings());
         tool("退出投屏", this::finish);
@@ -673,9 +683,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void updateToolLabels() {
         watch.setText(receiverWatch ? "恢复操作" : "仅观看");
         watch.setEnabled(supported);
-        quality.setText(supported ? (low ? "画质 · 省资源" : "画质 · 标准") : "画质 · Mac 设置");
+        quality.setText(!supported ? "画质 · Mac 设置" : congested ? "画质 · 拥塞" : "画质 · " + QUALITY[qualityMode]);
         quality.setEnabled(supported);
-        soundButton.setText(sound ? "声音 · 开" : "声音 · 关");
+        soundButton.setText(sound ? "声音 · " + volume + "%" : "声音 · 关");
+        macButton.setVisibility(session != null && session.hasReceiverFeatures() ? View.VISIBLE : View.GONE);
+        macButton.setEnabled(macControl);
     }
 
     private void chooseToolSettings() {
@@ -719,12 +731,86 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void chooseQuality() {
+        String[] items = session != null && session.hasReceiverFeatures() ? QUALITY
+            : new String[] {QUALITY[0], QUALITY[1]};
         menu(new AlertDialog.Builder(this).setTitle("投屏画质")
-            .setSingleChoiceItems(new String[] {"标准 · 30 帧", "省资源 · 20 帧"}, low ? 1 : 0,
-                (dialog, index) -> {
-                    dialog.dismiss();
-                    if ((index == 1) != low) configure(index == 1 ? 3 : 4, "正在切换投屏画质…");
-                }));
+            .setSingleChoiceItems(items, qualityMode, (dialog, index) -> {
+                dialog.dismiss();
+                if (index != qualityMode) configure(QUALITY_COMMAND[index], "正在切换投屏画质…");
+            }));
+    }
+
+    private void chooseSound() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(12), dp(24), dp(12));
+        Button toggle = button(sound ? "关闭 Pro 8 出声" : "开启 Pro 8 出声", () -> {
+            sound = !sound;
+            prefs.edit().putBoolean("sound", sound).apply();
+            if (session != null) session.setSound(sound);
+            updateToolLabels();
+            dismissMenu();
+        });
+        box.addView(toggle);
+        TextView level = new TextView(this);
+        level.setText("Pro 8 投屏音量 " + volume + "%");
+        box.addView(level);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(100);
+        slider.setProgress(volume);
+        slider.setContentDescription("Pro 8 投屏音量");
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (!user) return;
+                volume = value;
+                level.setText("Pro 8 投屏音量 " + value + "%");
+                if (session != null) session.setVolume(value / 100f);
+                prefs.edit().putInt("volume", volume).apply();
+                updateToolLabels();
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        box.addView(slider);
+        if (session != null && session.hasReceiverFeatures() && macControl) {
+            box.addView(button("切换 Mac 本机静音", () -> {
+                dismissMenu();
+                sendMacAction(14);
+            }));
+        }
+        menu(new AlertDialog.Builder(this).setTitle("投屏声音").setView(box));
+    }
+
+    private void chooseMacAction() {
+        String[] items = {"显示桌面", "调度中心", windowSource ? "激活来源应用" : "切换应用",
+            "打开访达", "打开 Safari", "将焦点窗口移入扩展屏", "最大化窗口", "最小化窗口",
+            "恢复窗口", "锁定 Mac", "重新启动 Mac…", "关闭 Mac…"};
+        menu(new AlertDialog.Builder(this).setTitle("Mac 操作").setItems(items, (dialog, row) -> {
+            int action = row + 2;
+            dismissMenu();
+            if (action == 12 || action == 13) {
+                root.post(() -> menu(new AlertDialog.Builder(this).setTitle(items[row])
+                    .setMessage("请在 Mac 本机继续确认。返回可取消。")
+                    .setPositiveButton("请求确认", (confirm, which) -> sendMacAction(action))));
+            } else {
+                sendMacAction(action);
+            }
+        }));
+    }
+
+    private void sendMacAction(int action) {
+        CastConnection from = session;
+        long generation = displayedGeneration;
+        if (from == null || !active || !macControl || generation == 0 || !from.isCurrent(generation)) return;
+        releaseInput();
+        actionRequest = from.action(action, generation);
+        if (actionRequest == 0) return;
+        if (action == 12 || action == 13) feedback("请在 Mac 本机确认或取消");
+        long request = actionRequest;
+        root.postDelayed(() -> {
+            if (session == from && actionRequest == request) actionRequest = 0;
+        }, action == 12 || action == 13 ? 60000 : 5000);
     }
 
     private void configure(int command, String reason) {
@@ -776,6 +862,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 String value = "USB · H.264 · " + width + " × " + height + "\n\n"
                     + rates(from.hostSample(), "Mac 采集", "编码", "传输完成") + "\n"
                     + rates(from.receiverSample(), "Pro 8 收到", "解码", "提交 Surface")
+                    + (congested ? (reduced ? "\nUSB 拥塞 · 自动降负载" : "\nUSB 拥塞") : "")
                     + "\n\n实际呈现帧率由 SurfaceFlinger 取样";
                 if (!value.contentEquals(summary.getText())) summary.setText(value);
                 root.postDelayed(this, 1000);
@@ -862,29 +949,112 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 scheduleHide();
                 return;
             }
-            String[] names = new String[data.length()];
-            String[] ids = new String[data.length()];
-            int selected = -1;
-            for (int i = 0; i < names.length; i++) {
-                JSONObject item = data.getJSONObject(i);
-                names[i] = item.getString("title");
-                ids[i] = item.getString("id");
-                if (item.optBoolean("selected")) selected = i;
+            if (from.hasReceiverFeatures()) {
+                showSearchableSources(from, generation, data);
+            } else {
+                String[] names = new String[data.length()];
+                String[] ids = new String[data.length()];
+                int selected = -1;
+                for (int i = 0; i < names.length; i++) {
+                    JSONObject item = data.getJSONObject(i);
+                    names[i] = item.getString("title");
+                    ids[i] = item.getString("id");
+                    if (item.optBoolean("selected")) selected = i;
+                }
+                final int current = selected;
+                menu(new AlertDialog.Builder(this).setTitle("Mac 投屏来源")
+                    .setSingleChoiceItems(names, selected, (dialog, row) -> {
+                        dialog.dismiss();
+                        if (row != current) selectSource(from, generation, ids[row]);
+                    }));
             }
-            final int current = selected;
-            menu(new AlertDialog.Builder(this).setTitle("Mac 投屏来源")
-                .setSingleChoiceItems(names, selected, (dialog, row) -> {
-                    dialog.dismiss();
-                    if (row == current || session != from || !from.isCurrent(generation)) return;
-                    releaseInput();
-                    resetViewport = true;
-                    showWaiting("正在切换来源…");
-                    from.selectSource(ids[row], generation);
-                }));
         } catch (JSONException ignored) {
             Toast.makeText(this, "无法读取 Mac 的来源列表", Toast.LENGTH_SHORT).show();
             scheduleHide();
         }
+    }
+
+    private void selectSource(CastConnection from, long generation, String id) {
+        if (session != from || !from.isCurrent(generation)) return;
+        releaseInput();
+        resetViewport = true;
+        showWaiting("正在切换来源…");
+        from.selectSource(id, generation);
+    }
+
+    private void showSearchableSources(CastConnection from, long generation, JSONArray data) throws JSONException {
+        JSONObject current = null;
+        ArrayList<JSONObject> options = new ArrayList<>();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject item = data.getJSONObject(i);
+            if (item.optBoolean("selected")) current = item;
+            options.add(item);
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), 0, dp(18), 0);
+        EditText search = new EditText(this);
+        search.setSingleLine();
+        search.setInputType(InputType.TYPE_CLASS_TEXT);
+        search.setHint("搜索显示器、应用或窗口");
+        box.addView(search);
+        ListView list = new ListView(this);
+        box.addView(list, new LinearLayout.LayoutParams(-1, dp(355)));
+        if (current != null && current.optBoolean("pinnable") && macControl) {
+            box.addView(button(current.optBoolean("favorite") ? "移除当前常用来源" : "添加当前为常用来源", () -> {
+                dismissMenu();
+                sendMacAction(1);
+            }));
+        }
+        ArrayList<JSONObject> rows = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1) {
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return rows.get(position) != null; }
+        };
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, row, id) -> {
+            JSONObject item = rows.get(row);
+            if (item == null || item.optBoolean("selected")) return;
+            dismissMenu();
+            selectSource(from, generation, item.optString("id"));
+        });
+        Runnable filter = () -> {
+            String term = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            String[] groups = {"常用", "显示器", "扩展屏", "应用窗口"};
+            adapter.setNotifyOnChange(false);
+            adapter.clear();
+            rows.clear();
+            for (int group = 0; group < groups.length; group++) {
+                boolean first = true;
+                for (JSONObject option : options) {
+                    int category = option.optBoolean("favorite") ? 0 : option.optInt("group", 2) + 1;
+                    String title = option.optString("title");
+                    if (category != group || !(title + " " + option.optString("app"))
+                            .toLowerCase(Locale.ROOT).contains(term)) continue;
+                    if (first) {
+                        adapter.add(groups[group]);
+                        rows.add(null);
+                        first = false;
+                    }
+                    adapter.add((option.optBoolean("selected") ? "✓  " : "") + title);
+                    rows.add(option);
+                }
+            }
+            if (rows.isEmpty()) {
+                adapter.add("没有匹配的来源");
+                rows.add(null);
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) { filter.run(); }
+            @Override public void afterTextChanged(Editable value) {}
+        });
+        filter.run();
+        menu(new AlertDialog.Builder(this).setTitle("Mac 投屏来源").setView(box));
+        sourcesDialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     private boolean interactive() {
@@ -897,7 +1067,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         retry.setVisibility(View.GONE);
         firstFrameAt = 0;
         reopenRequest = token == null ? UUID.randomUUID().toString().replace("-", "") : null;
-        session = new CastConnection(this, surface, token, reopenRequest, sound, new CastConnection.Listener() {
+        session = new CastConnection(this, surface, token, reopenRequest, sound, volume / 100f, new CastConnection.Listener() {
             @Override public void waiting(CastConnection from, String reason) {
                 runOnUiThread(() -> {
                     if (session != from) return;
@@ -958,6 +1128,25 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
 
+            @Override public void actionResult(CastConnection from, long generation, long request, int result) {
+                runOnUiThread(() -> {
+                    if (session != from || displayedGeneration != generation || actionRequest != request) return;
+                    actionRequest = 0;
+                    String[] messages = {"Mac 已接受操作", "Mac 只读或权限不足", "当前来源或系统能力无法执行", "Mac 已取消"};
+                    feedback(messages[result]);
+                });
+            }
+
+            @Override public void congestion(CastConnection from, long generation, boolean busy, boolean limited) {
+                runOnUiThread(() -> {
+                    if (session != from || !from.isCurrent(generation)) return;
+                    congested = busy;
+                    reduced = limited;
+                    updateToolLabels();
+                    if (busy) feedback(limited ? "USB 视频拥塞，自动档已降低负载" : "USB 视频拥塞，可切换省资源档");
+                });
+            }
+
             @Override public void video(CastConnection from, int w, int h, int flags, long generation) {
                 runOnUiThread(() -> {
                     if (session != from || !from.isCurrent(generation)) return;
@@ -973,7 +1162,12 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     windowSource = window;
                     macControl = (flags & CastConnection.CAN_TOUCH) != 0;
                     receiverWatch = (flags & CastConnection.RECEIVER_WATCH) != 0;
-                    low = (flags & CastConnection.LOW) != 0;
+                    if (displayedGeneration != generation) {
+                        congested = reduced = false;
+                        actionRequest = 0;
+                    }
+                    qualityMode = from.hasReceiverFeatures() ? (flags >> 4) & 3
+                        : (flags & CastConnection.LOW) != 0 ? 1 : 0;
                     fitVideo();
                     displayedGeneration = generation;
                     video.setContentDescription(macControl ? "Mac 画面，可触控" : "Mac 画面，仅观看");

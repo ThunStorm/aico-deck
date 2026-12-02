@@ -88,6 +88,7 @@ final class CastHost: @unchecked Sendable {
     private static let capabilities: UInt16 = 0x000f
     private static let receiverControls: UInt16 = 0x0010
     private static let virtualInput: UInt16 = 0x0020
+    private static let receiverFeatures: UInt16 = 0x0040
     private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
@@ -120,6 +121,7 @@ final class CastHost: @unchecked Sendable {
     private var lastSequence: UInt64 = 0
     private var requestedSources: UInt64?
     private var selectingSource = false
+    private var confirmingPower = false
     private var statsAt: TimeInterval = 0
     private var lastPong: TimeInterval = 0
     private var permissionsLost = false
@@ -131,7 +133,8 @@ final class CastHost: @unchecked Sendable {
     private let peerChanged: (UInt64?, CastSource?, VideoMode) -> Void
     private let sourceRequest: (UInt64) -> Void
     private let sourceSelected: (String, UInt64) -> Void
-    private let qualitySelected: (Bool, UInt64) -> Void
+    private let qualitySelected: (CastQuality, UInt64) -> Void
+    private let actionRequested: (UInt8, UInt64, UInt64) -> Void
     let diagnostics: CastDiagnostics
 
     init(adb: ADB, device: ADBDevice?, source: CastSource, mode: VideoMode, allowControl: Bool,
@@ -139,7 +142,8 @@ final class CastHost: @unchecked Sendable {
          peerChanged: @escaping (UInt64?, CastSource?, VideoMode) -> Void,
          diagnostics: CastDiagnostics, sourceRequest: @escaping (UInt64) -> Void,
          sourceSelected: @escaping (String, UInt64) -> Void,
-         qualitySelected: @escaping (Bool, UInt64) -> Void = { _, _ in }) {
+         qualitySelected: @escaping (CastQuality, UInt64) -> Void = { _, _ in },
+         actionRequested: @escaping (UInt8, UInt64, UInt64) -> Void = { _, _, _ in }) {
         self.adb = adb
         selectedSerial = device?.serial
         self.source = source
@@ -150,6 +154,7 @@ final class CastHost: @unchecked Sendable {
         self.sourceRequest = sourceRequest
         self.sourceSelected = sourceSelected
         self.qualitySelected = qualitySelected
+        self.actionRequested = actionRequested
         self.allowControl = allowControl
         self.diagnostics = diagnostics
         if allowControl { input = CastInput(source: source) }
@@ -348,7 +353,7 @@ final class CastHost: @unchecked Sendable {
                         self.reject(candidate, reason: 1, legacy: false)
                         return
                     }
-                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls | Self.virtualInput)
+                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls | Self.virtualInput | Self.receiverFeatures)
                     self.activate(candidate)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -358,7 +363,7 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) {
+                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 {
                     self.receiveControl(type, body: body)
                 } else {
                     self.disconnected(candidate)
@@ -381,6 +386,7 @@ final class CastHost: @unchecked Sendable {
         case 17: return negotiated & Self.virtualInput != 0 && size == 27
         case 18: return negotiated & Self.virtualInput != 0 && (25...(24 + Self.textLimit)).contains(size)
         case 19: return negotiated & Self.virtualInput != 0 && (25...(25 + Self.textLimit)).contains(size)
+        case 21: return negotiated & Self.receiverFeatures != 0 && size == 25
         default: return false
         }
     }
@@ -391,6 +397,13 @@ final class CastHost: @unchecked Sendable {
             self.disconnected(candidate)
             if self.failures >= 20 { self.status("连接凭据无效次数过多，请停止后重新开始") }
         })
+    }
+
+    private var effectiveMode: VideoMode {
+        if negotiated & Self.receiverFeatures == 0, mode.quality == .text || mode.quality == .automatic {
+            return VideoMode(size: source?.size ?? .zero, quality: .standard)
+        }
+        return mode
     }
 
     private func activate(_ candidate: NWConnection) {
@@ -409,7 +422,7 @@ final class CastHost: @unchecked Sendable {
         _ = diagnostics.takeTransportSample()
         diagnostics.record("connected")
         _ = send(packet(2, be(Self.version) + be(negotiated) + be(epoch) + be(generation)), to: candidate)
-        peerChanged(generation, source, mode)
+        peerChanged(generation, source, effectiveMode)
         status(input == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -443,6 +456,7 @@ final class CastHost: @unchecked Sendable {
             return
         }
         lastSequence = sequence
+        guard !confirmingPower else { return }
         let data = Data(body.dropFirst(24))
         switch type {
         case 7:
@@ -474,17 +488,28 @@ final class CastHost: @unchecked Sendable {
             selectingSource = true
             input?.release()
             sourceSelected(key, generation)
+        case 21:
+            guard (1...14).contains(data[0]) else { return }
+            guard sentConfig, !selectingSource, input != nil, AXIsProcessTrusted() else {
+                replyAction(1, sequence: sequence, generation: generation)
+                return
+            }
+            input?.release()
+            actionRequested(data[0], generation, sequence)
         case 15:
             switch data[0] {
             case 1, 2:
                 guard sentConfig, !selectingSource else { return }
                 receiverWatch = data[0] == 1
                 applySelection(source, mode: mode, allowControl: allowControl, reason: "正在应用观看设置…")
-            case 3, 4:
-                guard sentConfig, !selectingSource else { return }
+            case 3, 4, 7, 8:
+                guard sentConfig, !selectingSource,
+                      data[0] < 7 || negotiated & Self.receiverFeatures != 0 else { return }
+                let quality: CastQuality = data[0] == 3 ? .low : data[0] == 4 ? .standard :
+                    data[0] == 7 ? .text : .automatic
                 selectingSource = true
                 input?.release()
-                qualitySelected(data[0] == 3, generation)
+                qualitySelected(quality, generation)
             case 5, 6:
                 receiverDiagnostics = data[0] == 5
             default:
@@ -550,6 +575,10 @@ final class CastHost: @unchecked Sendable {
         queue.sync { authenticated && generation == expected && input != nil }
     }
 
+    func allowsAction(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected && sentConfig && !selectingSource && input != nil }
+    }
+
     func takeTransportSample(generation: UInt64) -> [String: Int]? {
         queue.sync {
             guard authenticated, generation == self.generation else { return nil }
@@ -599,12 +628,16 @@ final class CastHost: @unchecked Sendable {
             if !sentConfig {
                 guard let (sps, pps) = frame.config else { return false }
                 guard sps.count + pps.count + 7 <= 4096 else { return false }
+                let mode = effectiveMode
                 var config = be(generation) + be(UInt16(mode.width)) + be(UInt16(mode.height))
                 let isWindow = source?.isWindow == true
                 var flags: UInt8 = (input == nil ? 0 : 1) | (isWindow ? 2 : 0)
                 if negotiated & Self.receiverControls != 0 {
                     if receiverWatch { flags |= 4 }
-                    if mode.fps == 20 { flags |= 8 }
+                    if mode.quality == .low { flags |= 8 }
+                }
+                if negotiated & Self.receiverFeatures != 0 {
+                    flags |= mode.quality.rawValue << 4
                 }
                 config.append(flags)
                 config += be(UInt16(sps.count)) + sps + pps
@@ -675,8 +708,38 @@ final class CastHost: @unchecked Sendable {
         selectingSource = false
         let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
         guard send(packet(11, be(generation) + Data(detail.utf8)), to: client) else { return }
-        peerChanged(generation, source, mode)
+        peerChanged(generation, source, effectiveMode)
         status(source == nil ? reason : (input == nil ? "已连接 · 仅观看" : "已连接 · 可触控"))
+    }
+
+    func setPowerConfirmation(_ active: Bool) {
+        queue.sync {
+            confirmingPower = active
+            if active { input?.release() }
+        }
+    }
+
+    func replyAction(_ result: UInt8, sequence: UInt64, generation: UInt64) {
+        queue.async {
+            guard let client = self.client, self.authenticated, self.generation == generation,
+                  self.negotiated & Self.receiverFeatures != 0 else { return }
+            _ = self.send(self.packet(21, be(generation) + be(sequence) + Data([result])), to: client)
+        }
+    }
+
+    func reportCongestion(_ congested: Bool, reduced: Bool, generation: UInt64) {
+        diagnostics.record("video_pressure", ["congested": congested ? 1 : 0, "reduced": reduced ? 1 : 0])
+        queue.async {
+            guard let client = self.client, self.authenticated, self.generation == generation,
+                  self.negotiated & Self.receiverFeatures != 0 else { return }
+            // At most one message per pressure transition. Leave queue capacity for video and audio.
+            guard self.pending < 5 else { return }
+            _ = self.send(self.packet(22, be(generation) + Data([congested ? 1 : 0, reduced ? 1 : 0])), to: client)
+        }
+    }
+
+    func offersReceiverFeatures(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected && negotiated & Self.receiverFeatures != 0 }
     }
 
     func reportHostSample(_ values: [String: Int], generation: UInt64) {

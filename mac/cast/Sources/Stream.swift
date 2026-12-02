@@ -53,11 +53,24 @@ enum CastSource {
         return true
     }
 
-    static func windowBounds(_ id: CGWindowID) -> CGRect? {
+    var favoriteKey: String? {
+        switch self {
+        case .screen(let display):
+            guard let uuid = CGDisplayCreateUUIDFromDisplayID(display.displayID)?.takeRetainedValue() else { return nil }
+            return "display:" + (CFUUIDCreateString(nil, uuid) as String)
+        case .window(let window):
+            guard let app = window.owningApplication?.bundleIdentifier, !app.isEmpty else { return nil }
+            return "app:" + app
+        case .pattern: return nil
+        }
+    }
+
+    static func windowBounds(_ id: CGWindowID, owner: pid_t? = nil) -> CGRect? {
         let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
         guard let row = rows?.first(where: {
             ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id
-        }), (row[kCGWindowIsOnscreen as String] as? Bool) == true,
+        }), owner == nil || (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner,
+              (row[kCGWindowIsOnscreen as String] as? Bool) == true,
               let raw = row[kCGWindowBounds as String] as? [String: Any] else { return nil }
         return CGRect(dictionaryRepresentation: raw as CFDictionary)
     }
@@ -72,20 +85,40 @@ enum CastSource {
     }
 }
 
+enum CastQuality: UInt8, CaseIterable {
+    case standard, low, text, automatic
+
+    var title: String {
+        switch self {
+        case .standard: return "标准"
+        case .low: return "省资源"
+        case .text: return "文字优先"
+        case .automatic: return "自动"
+        }
+    }
+}
+
 struct VideoMode {
+    let quality: CastQuality
     let width: Int
     let height: Int
     let fps: Int
     let bitrate: Int
 
     init(size: CGSize, low: Bool) {
+        self.init(size: size, quality: low ? .low : .standard)
+    }
+
+    init(size: CGSize, quality: CastQuality) {
+        self.quality = quality
+        let low = quality == .low
         let scale = min((low ? 960.0 : 1280.0) / max(1, size.width),
                         (low ? 600.0 : 800.0) / max(1, size.height))
         // Even dimensions are sufficient for 4:2:0. The decoder crops coded padding.
         width = max(16, Int(size.width * scale + 0.00001) / 2 * 2)
         height = max(16, Int(size.height * scale + 0.00001) / 2 * 2)
-        fps = low ? 20 : 30
-        bitrate = low ? 3_000_000 : 6_000_000
+        fps = low || quality == .text ? 20 : 30
+        bitrate = low ? 3_000_000 : quality == .text ? 9_000_000 : 6_000_000
     }
 
     #if CAST_QA
@@ -101,6 +134,7 @@ struct VideoMode {
     }
 
     private init(width: Int, height: Int, fps: Int, bitrate: Int) {
+        quality = .standard
         self.width = width
         self.height = height
         self.fps = fps
@@ -118,6 +152,14 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var timer: DispatchSourceTimer?
     private var encoder: VTCompressionSession?
     private var lastImage: CVPixelBuffer?
+    private var imagePending = false
+    private var pressureAt = ProcessInfo.processInfo.systemUptime
+    private var pressureSamples = 0
+    private var nextReducedFrameAt: TimeInterval = 0
+    private var pressuredWindows = 0
+    private var clearWindows = 0
+    private var congested = false
+    private var reduced = false
     private var lastSubmittedTime = CMTime.invalid
     private var encodedCount = 0
     private var lastSound = TimeInterval.zero
@@ -190,7 +232,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             queue.async {
                 guard !self.stopped else { return }
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                timer.schedule(deadline: .now() + .milliseconds(40), repeating: .milliseconds(40))
+                timer.schedule(deadline: .now() + .milliseconds(40), repeating: .milliseconds(50), leeway: .milliseconds(8))
                 timer.setEventHandler { [weak self] in self?.refreshStaticFrame() }
                 self.timer = timer
                 timer.resume()
@@ -219,7 +261,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sample.isValid else { return }
+        guard !stopped, sample.isValid else { return }
         if type == .audio { readAudio(sample); return }
         guard type == .screen else { return }
         if let status = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
@@ -239,20 +281,63 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         guard let image = sample.imageBuffer else { return }
         captured += 1
         lastImage = image
-        encode(image, at: sample.presentationTimeStamp)
+        imagePending = true
+        submitPending(at: sample.presentationTimeStamp)
     }
 
     private func refreshStaticFrame() {
         sampleDiagnostics()
-        guard let image = lastImage, lastSubmittedTime.isValid else { return }
+        samplePressure()
+        guard lastImage != nil, lastSubmittedTime.isValid else {
+            if imagePending { submitPending(at: CMClockGetTime(CMClockGetHostTimeClock())) }
+            return
+        }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         let delta = CMTimeSubtract(now, lastSubmittedTime).seconds
-        let threshold = encodedCount < 8 ? 2.0 / Double(mode.fps) : 0.5
-        if delta > threshold { encode(image, at: now) }
+        let threshold = encodedCount < 8 ? 2.0 / Double(mode.fps) : 4.0
+        if imagePending || forceSync || delta >= threshold {
+            if delta >= threshold && encodedCount >= 8 { forceSync = true }
+            imagePending = true
+            submitPending(at: now)
+        }
+    }
+
+    private func submitPending(at time: CMTime) {
+        guard imagePending, let lastImage else { return }
+        encode(lastImage, at: time)
+    }
+
+    private func samplePressure() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - pressureAt >= 0.5 else { return }
+        pressureAt = now
+        if pressureSamples >= 3 {
+            pressuredWindows += 1
+            clearWindows = 0
+        } else {
+            pressuredWindows = 0
+            clearWindows += 1
+        }
+        pressureSamples = 0
+        let next = pressuredWindows >= 3 || (congested && clearWindows < 16)
+        let wasReduced = reduced
+        if mode.quality == .automatic, reduced != next, let encoder {
+            let bitrate = next ? 3_000_000 : mode.bitrate
+            if VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate,
+                                    value: NSNumber(value: bitrate)) == noErr {
+                reduced = next
+                nextReducedFrameAt = 0
+            }
+        }
+        if congested != next || wasReduced != reduced {
+            congested = next
+            host?.reportCongestion(congested, reduced: reduced, generation: generation)
+        }
     }
 
     private func readAudio(_ sample: CMSampleBuffer) {
-        guard !stopped, let desc = sample.formatDescription,
+        let age = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), sample.presentationTimeStamp).seconds
+        guard !stopped, (!age.isFinite || age <= 0.15), let desc = sample.formatDescription,
               let format = AVAudioFormat(cmAudioFormatDescription: desc) as AVAudioFormat?,
               format.sampleRate == 48_000, format.channelCount == 2,
               sample.numSamples > 0, sample.numSamples <= 8192,
@@ -323,8 +408,17 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     private func encode(_ image: CVPixelBuffer, at time: CMTime) {
-        guard !stopped, !waitingForFrame, let host,
-              host.acceptingVideo(generation: generation) else { return }
+        guard !stopped, !waitingForFrame, let host else { return }
+        guard host.acceptingVideo(generation: generation) else {
+            pressureSamples += 1
+            return
+        }
+        if reduced {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now >= nextReducedFrameAt - 0.005 else { return }
+            nextReducedFrameAt = max(nextReducedFrameAt, now - 1.0 / Double(mode.fps)) + 0.05
+        }
+        imagePending = false
         do {
             if encoder == nil { encoder = try makeEncoder() }
         } catch {
@@ -351,6 +445,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                         let output = try Self.packet(sample)
                         self.completed += 1
                         self.forceSync = !host.submit(output, generation: self.generation)
+                        if self.forceSync { self.pressureSamples += 1 }
                         #if CAST_QA
                         if case .pattern = self.source {
                             self.patternEncoded += 1
@@ -440,7 +535,11 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 
     private func drawPattern() {
         sampleDiagnostics()
-        guard !stopped, host?.acceptingVideo(generation: generation) == true else { return }
+        samplePressure()
+        guard !stopped, let host else { return }
+        guard host.acceptingVideo(generation: generation) else { pressureSamples += 1; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !reduced || now >= nextReducedFrameAt - 0.005 else { return }
         var image: CVPixelBuffer?
         CVPixelBufferCreate(nil, mode.width, mode.height, kCVPixelFormatType_32BGRA,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)

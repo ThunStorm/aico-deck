@@ -315,7 +315,7 @@ final class CastInput {
         case .screen(let display):
             return CGDisplayIsActive(display.displayID) == 0 ? nil : CGDisplayBounds(display.displayID)
         case .window(let window):
-            guard let bounds = CastSource.windowBounds(window.windowID),
+            guard let bounds = CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID),
                   CastSource.sameWindowSize(bounds.size, window.frame.size) else { return nil }
             return bounds
         case .pattern:

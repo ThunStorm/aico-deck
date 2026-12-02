@@ -29,6 +29,8 @@ final class CastConnection {
         void sources(CastConnection from, long generation, String payload);
         void textResult(CastConnection from, long generation, long request, boolean sent);
         void clipboard(CastConnection from, long generation, long request, int status, String text);
+        void actionResult(CastConnection from, long generation, long request, int status);
+        void congestion(CastConnection from, long generation, boolean congested, boolean reduced);
         void video(CastConnection from, int width, int height, int flags, long generation);
     }
 
@@ -36,10 +38,10 @@ final class CastConnection {
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
-        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19;
+        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19, ACTION = 21, CONGESTION = 22;
     static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
     private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
-    private static final int VIRTUAL_INPUT = 0x0020;
+    private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040;
     static final int CLIPBOARD_OFF = 0, CLIPBOARD_ON = 1, CLIPBOARD_PUSH = 2, CLIPBOARD_PULL = 3;
     static final int TEXT_LIMIT = 64 * 1024;
     private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
@@ -54,19 +56,21 @@ final class CastConnection {
     private volatile ArrayBlockingQueue<byte[]> touches;
     private volatile long epoch, generation;
     private long sequence;
-    private volatile boolean receiverControls, virtualInput;
+    private volatile boolean receiverControls, virtualInput, receiverFeatures;
     private volatile int[] hostSample, receiverSample;
     private volatile boolean sound;
+    private float volume;
     private CastAudio audio;
     private final Thread worker = new Thread(this::run, "cast-receiver");
 
-    CastConnection(Context context, Surface surface, String token, String reopenRequest, boolean sound, Listener listener) {
+    CastConnection(Context context, Surface surface, String token, String reopenRequest, boolean sound, float volume, Listener listener) {
         this.context = context;
         this.surface = surface;
         this.token = token;
         this.reopenRequest = reopenRequest;
         this.listener = listener;
         this.sound = sound;
+        this.volume = volume;
     }
 
     void start() { worker.start(); }
@@ -133,12 +137,20 @@ final class CastConnection {
         }
     }
 
+    boolean hasReceiverFeatures() { return receiverFeatures; }
+
+    long action(int code, long source) {
+        if (!receiverFeatures || source == 0 || !isCurrent(source)) return 0;
+        send(control(ACTION, 1, source).put((byte) code).array());
+        return sequence;
+    }
+
     boolean hasReceiverControls() { return receiverControls; }
     int[] hostSample() { return hostSample; }
     int[] receiverSample() { return receiverSample; }
 
     void configure(int command, long source) {
-        if (receiverControls && isCurrent(source)) {
+        if (receiverControls && isCurrent(source) && (command < 7 || receiverFeatures)) {
             send(control(CONTROL, 1, source).put((byte) command).array());
         }
     }
@@ -150,14 +162,20 @@ final class CastConnection {
         if (!enabled) stopAudio();
     }
 
+    synchronized void setVolume(float value) {
+        volume = value;
+        if (value == 0) stopAudio();
+        else if (audio != null) audio.setVolume(value);
+    }
+
     private synchronized void stopAudio() {
         if (audio != null) audio.close();
         audio = null;
     }
 
     private synchronized void playAudio(byte[] pcm) {
-        if (closed || !sound) return;
-        if (audio == null) audio = new CastAudio(context);
+        if (closed || !sound || volume == 0) return;
+        if (audio == null) audio = new CastAudio(context, volume);
         audio.offer(pcm);
     }
 
@@ -209,7 +227,7 @@ final class CastConnection {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
         write(out, HELLO, ByteBuffer.allocate(40).put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
-            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT)).array());
+            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES)).array());
         int first = in.read();
         if (first < 0) throw new Incompatible();
         int length = in.readInt();
@@ -220,9 +238,10 @@ final class CastConnection {
         if (first != OK || length != 20 || in.readUnsignedShort() != VERSION) throw new Incompatible();
         int capabilities = in.readUnsignedShort();
         if ((capabilities & CAPABILITIES) != CAPABILITIES ||
-            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT)) != 0) throw new Incompatible();
+            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES)) != 0) throw new Incompatible();
         receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
         virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
+        receiverFeatures = (capabilities & RECEIVER_FEATURES) != 0;
         epoch = in.readLong();
         generation = in.readLong();
         if (epoch == 0 || generation <= 0) throw new Incompatible();
@@ -298,6 +317,16 @@ final class CastConnection {
                     byte[] text = new byte[size - 17];
                     in.readFully(text);
                     if (isCurrent(source)) listener.clipboard(this, source, request, status, decodeText(text));
+                } else if (type == ACTION && receiverFeatures && size == 17) {
+                    long source = in.readLong(), request = in.readLong();
+                    int result = in.readUnsignedByte();
+                    if (result > 3) throw new IOException("invalid action reply");
+                    if (isCurrent(source)) listener.actionResult(this, source, request, result);
+                } else if (type == CONGESTION && receiverFeatures && size == 10) {
+                    long source = in.readLong();
+                    int congested = in.readUnsignedByte(), reduced = in.readUnsignedByte();
+                    if (congested > 1 || reduced > 1) throw new IOException("invalid congestion status");
+                    if (isCurrent(source)) listener.congestion(this, source, congested == 1, reduced == 1);
                 } else if (type == AUDIO && decoder != null && size > 0 && size <= 32 * 1024 && size % 4 == 0) {
                     if (sound) {
                         byte[] pcm = new byte[size];
@@ -381,7 +410,7 @@ final class CastConnection {
             height = config.getShort() & 65535;
             flags = config.get() & 255;
             int spsBytes = config.getShort() & 65535;
-            if ((flags & ~(receiverControls ? 15 : 3)) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
+            if ((flags & ~((receiverControls ? 15 : 3) | (receiverFeatures ? 48 : 0))) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
                 spsBytes <= 0 || spsBytes >= config.remaining()) throw new IOException("invalid AVC config");
             byte[] sps = new byte[spsBytes], pps = new byte[config.remaining() - spsBytes];
             config.get(sps).get(pps);
