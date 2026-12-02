@@ -610,7 +610,6 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         encode(image, at: CMTime(value: frameIndex, timescale: Int32(mode.fps)))
         frameIndex += 1
         #if CAST_QA
-        let now = ProcessInfo.processInfo.systemUptime
         let elapsed = now - patternStatsAt
         if elapsed >= 10 {
             print("TEST_PATTERN ms=\(Int(elapsed * 1000)) generated=\(frameIndex - patternGenerated) " +
