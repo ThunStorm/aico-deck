@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aico Deck T30 同拍</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      background: #181818;
+      color: #fff;
+      font: 18px system-ui, sans-serif;
+    }
+    header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px; }
+    button { font: inherit; cursor: pointer; }
+    header button {
+      padding: 8px 14px;
+      border: 1px solid #777;
+      border-radius: 6px;
+      background: #2c2c2c;
+      color: #fff;
+    }
+    header button[aria-pressed="true"] { background: #fff; color: #181818; }
+    #target {
+      display: grid;
+      place-content: center;
+      gap: 16px;
+      width: 100%;
+      min-height: 70vh;
+      border: 0;
+      background: #141414;
+      color: #fff;
+      touch-action: manipulation;
+      user-select: none;
+    }
+    #target.light { background: #fff; color: #111; }
+    #number { font: bold clamp(72px, 24vw, 320px)/1 ui-monospace, monospace; }
+    #instruction { font-size: clamp(18px, 3vw, 28px); }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="video" type="button" aria-pressed="true">画面延迟</button>
+    <button id="touch" type="button" aria-pressed="false">触控延迟</button>
+  </header>
+  <button id="target" type="button">
+    <span id="number">0000</span>
+    <span id="instruction">两块屏幕同时入镜</span>
+  </button>
+  <script>
+    const video = document.getElementById('video');
+    const touch = document.getElementById('touch');
+    const target = document.getElementById('target');
+    const number = document.getElementById('number');
+    const instruction = document.getElementById('instruction');
+    let timer;
+    let count = 0;
+    let touching = false;
+
+    function show(value) {
+      number.textContent = String(value).padStart(4, '0');
+      target.classList.toggle('light', (value % 2) === 1);
+    }
+
+    function select(touchMode) {
+      clearInterval(timer);
+      touching = touchMode;
+      count = 0;
+      show(count);
+      video.setAttribute('aria-pressed', String(!touching));
+      touch.setAttribute('aria-pressed', String(touching));
+      instruction.textContent = touching ? '在 Pro 8 上短点这里' : '两块屏幕同时入镜';
+      if (!touching) {
+        const started = performance.now();
+        timer = setInterval(() => {
+          const current = Math.floor((performance.now() - started) / 200);
+          if (current === count) return;
+          count = current;
+          show(count);
+        }, 20);
+      }
+    }
+
+    function respond() {
+      if (touching) show(++count);
+    }
+
+    video.addEventListener('click', () => select(false));
+    touch.addEventListener('click', () => select(true));
+    target.addEventListener('pointerdown', event => {
+      if (event.isPrimary && event.button === 0) respond();
+    });
+    target.addEventListener('click', event => {
+      if (event.detail === 0) respond();
+    });
+    select(false);
+  </script>
+</body>
+</html>
