@@ -105,7 +105,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         header.addView(addTile);
         header.addView(agentButton);
         header.addView(terminalButton);
-        header.addView(button("返回", this::finish));
+        header.addView(button("返回", this::onBackPressed));
         status = text("已停止，点击连接 USB", 18);
         status.setTextColor(ACCENT);
         status.setPadding(0, dp(12), 0, dp(16));
@@ -120,6 +120,13 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         setContentView(page);
         render();
         updateProductivityButtons();
+    }
+
+    @Override public void onBackPressed() {
+        if (getCallingActivity() != null && getPackageName().equals(getCallingActivity().getPackageName())) {
+            setResult(RESULT_OK);
+        }
+        super.onBackPressed();
     }
 
     @Override protected void onNewIntent(Intent intent) {
