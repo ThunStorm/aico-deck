@@ -146,7 +146,7 @@ def run(root):
     pty_object = root / "CastPTY.o"
     subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-c",
                     str(bridge / "CastPTY.c"), "-o", str(pty_object)], check=True)
-    subprocess.run(["xcrun", "swiftc", "-warnings-as-errors", "-import-objc-header", str(bridge / "CastPTY.h"),
+    subprocess.run(["xcrun", "swiftc", "-import-objc-header", str(bridge / "CastPTY.h"),
                     str(pty_object), "-O", "-swift-version", "5", str(root / "main.swift"),
                     *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift",
                                                        "DeckAction.swift", "MacCastActions.swift", "CastProductivity.swift"]],

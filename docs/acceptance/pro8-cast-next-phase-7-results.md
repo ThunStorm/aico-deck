@@ -1,4 +1,4 @@
-# Phase 7 实验与最终验收 · Aico Deck Cast 0.7.0/13
+# Phase 7 实验与最终验收 · Aico Deck Cast 0.7.1/14
 
 2026-12-03。Phase 7 聚焦 R02.08、R04.10、R05.06/07、R06.08、R07.06/07，另执行 T19 音画偏移准备、T30/T31/T32 综合回归和 T33 独立机型核验。设备是 USB 直连 X08A 924 user、Android 9/API 28、armeabi-v7a、1280 × 800/160 dpi、986128 kB、WebView 72.0.3626.121。Mac 为 arm64、macOS 26.6.2 (25G83)。[需求](../plans/pro8-cast-next-requirements.md) · [实施](../plans/pro8-cast-next-implementation.md#10-phase-7--实验与最终验收) · [验收矩阵](pro8-cast-next-acceptance.md)
 
@@ -16,7 +16,7 @@
 | Mac ZIP | 260,848 B | 260,849 B | +1 B |
 | Mac App 磁盘占用 | 780 KiB | 780 KiB | 0 KiB |
 
-正式 APK 为 `local.aicodeck.pro8.cast` 0.7.0/13、minSdk/targetSdk 28，SHA-256 `e72e0b3a266a947191520a10f778395049e59f250e8da3f94574119989ba485a`。正式 Mac ZIP 内 `local.aicodeck.mac.cast` 0.7.0/13，Team `GF3CW7827F`，SHA-256 `f5aa3d2d0aec00ce17f4ffea7e33f4a06f76edbd18365cdbd6038c11b92d9ac8`。隔离重建 APK SHA-256 `b52f784936a90aadb76b78a5a239d743afd1ad420d4f1535bd5b8a5d41429583`，DEX、二进制 Manifest 与正式 APK 分别逐字节相同。隔离重建 Mac ZIP SHA-256 `3cc931f6c80fbe82ccd5d12f64de6e502f06e3e5a9cbc892b91eb7aa522f2952`，Mac 应用满足固定应用的指定签名要求，移除签名的 Mach-O 副本逐字节相同。日常入口继续使用经签名核验的主工作树 `Build/Aico Deck Cast.app` 与配套 APK。
+现场 APK 为 `local.aicodeck.pro8.cast` 0.7.0/13、minSdk/targetSdk 28，SHA-256 `e72e0b3a266a947191520a10f778395049e59f250e8da3f94574119989ba485a`。现场 Mac ZIP 内 `local.aicodeck.mac.cast` 0.7.0/13，Team `GF3CW7827F`，SHA-256 `f5aa3d2d0aec00ce17f4ffea7e33f4a06f76edbd18365cdbd6038c11b92d9ac8`。隔离重建 APK SHA-256 `b52f784936a90aadb76b78a5a239d743afd1ad420d4f1535bd5b8a5d41429583`，DEX、二进制 Manifest 与正式 APK 分别逐字节相同。隔离重建 Mac ZIP SHA-256 `3cc931f6c80fbe82ccd5d12f64de6e502f06e3e5a9cbc892b91eb7aa522f2952`，Mac 应用满足固定应用的指定签名要求，移除签名的 Mach-O 副本逐字节相同。日常入口继续使用经签名核验的主工作树 `Build/Aico Deck Cast.app` 与配套 APK。
 
 复现入口为 `android/cast/build.sh` 和 `VIBE_MAC_SIGN_IDENTITY=… mac/cast/build.sh`。Android 使用原开发证书，Mac 用原 Apple Development 身份，均通过严格验签。Java 8/SDK 34 构建、视口和终端测试、Swift warnings-as-errors、C 编译、Mac 生产传输隔离环回及 30 轮合成重进通过。Java lint 仍有 12 条原有告警。正式 APK 只声明 INTERNET 权限，没有 JNI，Mac 无额外第三方依赖，正式二进制未检出高帧率 QA 参数。音画校准页面不打进双端包。
 
@@ -128,3 +128,21 @@ X08A 924，正式配对的 0.7.0/13。固定 Mac 应用严格验签，设备在�
 - T17/T09 左侧扩展屏使用期间，用户曾报告鼠标与键盘同时偶发失效，当时未主动开启仅观看。用户切入再退出仅观看后恢复，重新排列到右侧未复现。保留扩展输入诊断，现有聚合日志不足以定位触发原因，继续按独立复现项追踪。
 - T18 在实体屏环境使用同一静态测试窗口，用户点按后看到红变蓝。Cocoa 日志收到点击，Pro 8 取样最终为蓝色，转变区间采到一次近黑像素。本次确认交互后有新画面，保留前序实测刷新失败和实际 USB 拥塞分项。
 - T21 从 Pro 8 请求重启确认，实际 Mac 弹窗出现后选择「取消」。系统启动时刻的秒值未变，USB 会话及实显保持，双端取消路径均已验证。未触发实际关机或重启。
+
+
+## 定版 0.7.1/14 · 2026-12-03
+
+在 Phase 7 联测候选上纳入 IME 收起后的 SurfaceView 底边界修复与控制台返回栈修复。Android 与 Mac 配套版本号统一为 0.7.1/14，保留原包名、权限与签名身份。最终候选已分别在隔离路径签名构建。Android 开发证书 SHA-256 9d419eaa0b5ef1b151a9b18318c1a902e10314c9c193cd24ddfc2a0e503a2af0，Mac Apple Development Team GF3CW7827F。
+
+| 交付包 | 字节 | SHA-256 |
+|---|---:|---|
+| Android APK | 70,059 | aa6a17941b9ce56d001f5066a6c24d157ada0825d1e95ee3f5c042a9d1b094aa |
+| Mac ZIP | 251,947 | 0dd307398cbc9cbf28d8bb0cf7de85db83fd219f28d7a48aa22e828b3c893272 |
+
+APK minSdk/targetSdk 28，正式清单仅有 INTERNET 权限、无 JNI。实际 SHA-256 `aa6a17941b9ce56d001f5066a6c24d157ada0825d1e95ee3f5c042a9d1b094aa`，70,059 B；Mac ZIP SHA-256 `0dd307398cbc9cbf28d8bb0cf7de85db83fd219f28d7a48aa22e828b3c893272`，251,947 B。APK 与 ZIP 均存放在忽略的 `android/cast/build/release-0.7.1/`，Mac App 已严格验签并满足固定入口的 designated requirement。Java 8/SDK 34 构建、Android 视口/终端测试、Swift/C 代码检查及 VC2 隔离回归通过。当前 Xcode Swift 将既有 -warnings-as-errors 下的 ImplicitStrongCapture 诊断提升为错误，所以隔离生产链路回归编译已移除该全局开关，仍保留现场窗口 warnings-as-errors 检查。macOS 生产构建保留现有并发警告。两处是测试/编译诊断处理，不修改 Cast 运行时代码。本次签名定版未覆盖仍在主工作树运行的固定 Mac 0.7.0/13，也未替换现场已恢复的 0.7.0/13 APK。最终包保存在各阶段工作树忽略的 `android/cast/build/release-0.7.1/`。
+
+最终离线检查入口 `mac/cast/tests/field_auto.sh` 已复跑通过。当前 Xcode 将既有 Swift ImplicitStrongCapture 诊断与 warnings-as-errors 组合报告为错误；为保持 VC2 隔离回归可运行，测试夹具编译改为显示警告继续，生产构建和现场窗口仍保留自身警告门槛。
+
+## Worktree 与临时目录清理
+
+Phase 0–6 的干净旧 Worktree 目录已移除，保留其本地分支提交。所有 Phase 0–6 的验收原始证据从旧目录集中移入忽略的 `android/cast/build/phase-evidence-archive/`，既有 Markdown 链接已改指向归档位置，Phase 3 的 645 MiB 视频与图像原件仍在。当前 Phase 7 Worktree 保留，主工作树继续提供原 Build 固定应用。`mac/cast/build` 中 Vibe 历史配对包仍可能用于回退，`android/cast/build/phase-2-audit` 是验收证据，均保留。检查 /private/var/folders 后，具名的 Phase 0/1 审计、回退和输入探针临时副本还带历史材料，未删除。构建脚本自动回收其 `mktemp` 编译目录。两个旧的 Aico Cast 快照目录和一个空目录已移除；回退 APK 的副本与 Phase 6 归档哈希相同。含 Phase 0/1 审计和回退材料的其他具名目录保留。

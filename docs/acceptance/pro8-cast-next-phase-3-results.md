@@ -50,14 +50,14 @@ Mac 同机 1280×800 标准合成源，每版交替三轮，每轮约 12 秒，�
 | Mac ZIP | 167,871 B | 181,771 B | +13,900 B |
 | Mac App 磁盘占用 | 500 KiB | 524 KiB | +24 KiB |
 
-APK 在 256 KiB 建议预算内。Mac 两版 CPU 采样范围重合。包体及新增运行时检查经官方构建产物核对。[本地原始证据](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/)
+APK 在 256 KiB 建议预算内。Mac 两版 CPU 采样范围重合。包体及新增运行时检查经官方构建产物核对。[本地原始证据](../../android/cast/build/phase-evidence-archive/phase-3/)
 
 | 候选产物 | 身份与 SHA-256 |
 |---|---|
-| [0.4.1 X08A APK 归档](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/aico-cast-pro8-0.4.1-code9.apk) | `local.aicodeck.pro8.cast`，0.4.1/9，`b444df6936bb5d7c97dc1577fd68ed94111ce2adbd76e44957cd9120a5090253` |
-| [Mac ZIP](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/candidate-mac/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.4.1/9，`85a9cfdf74b3778ce265caf8d5cebdd6aff8b185d764e40c8c07265e76e7e798` |
+| [0.4.1 X08A APK 归档](../../android/cast/build/phase-evidence-archive/phase-3/aico-cast-pro8-0.4.1-code9.apk) | `local.aicodeck.pro8.cast`，0.4.1/9，`b444df6936bb5d7c97dc1577fd68ed94111ce2adbd76e44957cd9120a5090253` |
+| [Mac ZIP](../../android/cast/build/phase-evidence-archive/phase-3/candidate-mac/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.4.1/9，`85a9cfdf74b3778ce265caf8d5cebdd6aff8b185d764e40c8c07265e76e7e798` |
 
-构建入口为 `android/cast/build.sh` 与 `VIBE_CAST_QA=0 mac/cast/build.sh`。Android 使用已在装证书，Mac 使用 `VIBE_MAC_SIGN_IDENTITY` 同 Team 开发签名并通过 `VIBE_CAST_BUILD_DIR` 隔离产物。X08A 在装候选仍待 ADB 恢复。Mac 已在固定路径恢复原 0.4.0 App，固定路径原 APK 和 ZIP 保留。最终验收如需安装 0.4.1 后回退，正常退出 Mac 实例，在固定路径恢复 0.4.0 App，X08A 用同签名的 0.4.0/code9 覆盖，复核屏幕、声音和触控。[配套回退目录](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/rollback/)
+构建入口为 `android/cast/build.sh` 与 `VIBE_CAST_QA=0 mac/cast/build.sh`。Android 使用已在装证书，Mac 使用 `VIBE_MAC_SIGN_IDENTITY` 同 Team 开发签名并通过 `VIBE_CAST_BUILD_DIR` 隔离产物。X08A 在装候选仍待 ADB 恢复。Mac 已在固定路径恢复原 0.4.0 App，固定路径原 APK 和 ZIP 保留。最终验收如需安装 0.4.1 后回退，正常退出 Mac 实例，在固定路径恢复 0.4.0 App，X08A 用同签名的 0.4.0/code9 覆盖，复核屏幕、声音和触控。[配套回退目录](../../android/cast/build/phase-evidence-archive/phase-3/rollback/)
 
 ## Phase 4 启动门禁
 
@@ -86,7 +86,7 @@ APK 在 256 KiB 建议预算内。Mac 两版 CPU 采样范围重合。包体及�
 - 0.4.1 已通过 X08A 触控事件注入到真实 Mac 整屏及指定 Cocoa 窗口，后者收到直接点击、触控板相对移动及相对点击。电脑键盘 F1、Command、Command+A 和左箭头取得真实窗口回执。T12 虚拟中键全链路本轮测试未取得 Cocoa 回执，既有 Mac 本地隔离客户端的中键回执保留原口径。
 - 0.4.1 原生诊断已在硬件显示主机和接收端分阶段指标，静音操作观察到 AudioTrack 消失。亮屏 Mico 锁屏到 Mac 媒体断开、X08A 视频层消失的回读上界为 0.376、1.426 秒，等待 4 秒仍保持停止，明确重进恢复；锁屏前活动音轨须用严格断言复验。
 - X08A 实装搜狗电视输入法。0.4.1 从菜单进入原生编辑栏后系统键盘未自动弹出，点编辑区后键盘出现。0.4.2 将键盘请求延后到接收窗口实际获得焦点，复验菜单一次点开即弹出。实际点系统键盘输入 `nihao`、选择候选「你好」，Mac Cocoa 文本逐字回读命中。设备截图确认输入栏与发送按钮位于 IME 上方，画面高度随之缩小。后续仍需真实指尖、Emoji 输入、输入法打开时的触点准确性以及 Finder／浏览器操作。
-- 0.4.2/10 接收 APK 49,579 B，SHA-256 `ee243aca2f150b1bb7935a3cb28fc10888684b110c8ff27692aff44631ac41cd`，已同证书安装并回拉一致。Mac 继续使用报告中的 0.4.1/9 ZIP 和固定入口。双端 VC2 合同一致。设备回退对应签名产物 `aico-cast-pro8-0.4.0-code10.apk`。[本地原始证据](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/)
+- 0.4.2/10 接收 APK 49,579 B，SHA-256 `ee243aca2f150b1bb7935a3cb28fc10888684b110c8ff27692aff44631ac41cd`，已同证书安装并回拉一致。Mac 继续使用报告中的 0.4.1/9 ZIP 和固定入口。双端 VC2 合同一致。设备回退对应签名产物 `aico-cast-pro8-0.4.0-code10.apk`。[本地原始证据](../../android/cast/build/phase-evidence-archive/phase-3/)
 
 ### 实体 USB 接续与计时校对
 
@@ -125,7 +125,7 @@ T04 撤权夹具本轮未达到有效拖拽预备状态，未让用户撤销辅�
 
 源码提交 `cc9d5cb` 同时修复 X08A 的 IME 获取焦点时序和 Mac 持续拖拽检查。旧 Mac 0.4.1 在真实窗口收到 DOWN、DRAG 后，窗口中心命中检查提前发出 UP。Mac 0.4.2 在拖拽期间检查原目标应用及窗口焦点，不重复用中心点判定，键盘仍核对具体窗口命中。新候选真实窗口收到 DOWN、DRAG，超过两个心跳周期后 Quartz 仍报告按下。等候 235 秒未观察到撤权触发的媒体断开，结束探针发取消，窗口收到 UP。持续拖拽回归通过，真实撤权部分保持未测。
 
-最终双端固定入口已更新并核验。APK 49,579 B（较 Phase 2 +12,288 B），Mac ZIP 181,830 B（+13,959 B），App 524 KiB。Mac ZIP SHA-256 `f537f9ef67889a63956348b257f484242c00cf08199461fbf9437bad8bb597de`，APK SHA-256 同上述接收端。Android 原证书、Mac 原指定签名要求和 ZIP 均通过，固定入口 APK 与真机回拉相符。Mac 0.4.2 的 VC2 回归再跑通过，合成 HELLO 至首帧 0.013–0.098 秒。[最终 X08A APK 回拉](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/installed-0.4.2.apk) · [最终 Mac ZIP](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/final-mac-0.4.2/aico-cast-mac.zip)
+最终双端固定入口已更新并核验。APK 49,579 B（较 Phase 2 +12,288 B），Mac ZIP 181,830 B（+13,959 B），App 524 KiB。Mac ZIP SHA-256 `f537f9ef67889a63956348b257f484242c00cf08199461fbf9437bad8bb597de`，APK SHA-256 同上述接收端。Android 原证书、Mac 原指定签名要求和 ZIP 均通过，固定入口 APK 与真机回拉相符。Mac 0.4.2 的 VC2 回归再跑通过，合成 HELLO 至首帧 0.013–0.098 秒。[最终 X08A APK 回拉](../../android/cast/build/phase-evidence-archive/phase-3/installed-0.4.2.apk) · [最终 Mac ZIP](../../android/cast/build/phase-evidence-archive/phase-3/final-mac-0.4.2/aico-cast-mac.zip)
 
 | 指标 | 双端 0.4.2/10 | 较 0.4.0 基线的中位数差 |
 |---|---:|---:|
@@ -152,7 +152,7 @@ T04 撤权夹具本轮未达到有效拖拽预备状态，未让用户撤销辅�
 | Mac CPU % | 4.80（4.20–5.80） |
 | Mac RSS MiB | 52.75（52.06–53.69） |
 
-独立的内置动态合成源试验到 1,882.7 秒取得 32 次推进样本，随后到达内置 1,900 秒 QA 计时上限并正常退出。两次独立证据分别为 `hw-endurance-0.4.2-both.txt` 和 `long-real-window-result.txt`，后者是本门禁判据。[本地证据](../../../aico-deck-cast-p3/android/cast/build/phase-3-evidence/)
+独立的内置动态合成源试验到 1,882.7 秒取得 32 次推进样本，随后到达内置 1,900 秒 QA 计时上限并正常退出。两次独立证据分别为 `hw-endurance-0.4.2-both.txt` 和 `long-real-window-result.txt`，后者是本门禁判据。[本地证据](../../android/cast/build/phase-evidence-archive/phase-3/)
 
 Phase 3 的连续运行验收已完成。同拍 P95／音画偏移、静态及 Launcher 音乐共存仍按独立用例记录。实体 USB 首帧计时、拖拽撤权、双屏与真实指尖、双向剪贴板和目标应用补验仍按本报告执行。
 

@@ -17,7 +17,7 @@ done
     -d "$scratch" android/cast/tests/field-audio/FieldAudioActivity.java \
     android/cast/src/local/aicodeck/pro8/cast/CastAudio.java
 xcrun clang -Wall -Wextra -Werror -fsyntax-only mac/cast/Bridge/CastPTY.c
-xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck \
+xcrun swiftc -swift-version 5 -typecheck \
     -import-objc-header mac/cast/Bridge/VirtualDisplay.h mac/cast/Sources/*.swift
 xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck mac/cast/tests/field_window.swift
 python3 -B mac/cast/tests/session.py

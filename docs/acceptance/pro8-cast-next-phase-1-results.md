@@ -40,7 +40,7 @@ X08A 924 user / API 28、Mac16,10 arm64 / macOS 26.6.2，同一 USB 链路、两
 | Mac CPU % | 15.00（12.40–15.60） | 13.00（9.00–15.40） | −2.00 个百分点 |
 | Mac RSS MiB | 54.86（50.00–58.75） | 52.62（47.75–55.06） | −2.24 |
 
-此表代表本轮合成源采样，升级前后的接收进程状态不同，资源差不能归因到单一改动。光学端到端延迟和音画偏移不由 SurfaceFlinger 取样推算。复算脚本、原始采样及升级回拉件位于本地 [Phase 1 证据目录](../../android/cast/build/phase-1-evidence/)。
+此表代表本轮合成源采样，升级前后的接收进程状态不同，资源差不能归因到单一改动。光学端到端延迟和音画偏移不由 SurfaceFlinger 取样推算。复算脚本、原始采样及升级回拉件位于本地 [Phase 1 证据目录](../../android/cast/build/phase-evidence-archive/phase-1/)。
 
 ### 已完成的真机退出重进
 
@@ -64,7 +64,7 @@ Phase 2 以 Phase 1 已集成、双端协议冻结、T00 及 T02–T06/T30/T31 �
 
 0.3.3 已部署到原固定 Mac 路径。macOS TCC 记录旧录屏授权的签名要求与 0.3.3 不匹配，真实桌面链路等待手动重新授予屏幕与系统音频录制及辅助功能。恢复后从真实整屏到窗口、退出和焦点重新验证，再做物理拔插五轮。正式验收前保留独立的 Phase 1 分支，Phase 2 需等待门禁结论与后续集成。
 
-如需恢复 0.3.2，可先正常停止候选 Mac 应用，核对自有 reverse 已移除，再用本地 [回退目录](../../android/cast/build/phase-1-evidence/rollback/) 中的原 Mac 应用恢复固定路径，并使用同证书的 `aico-cast-pro8-0.3.2-code6.apk` 同版本号覆盖安装。回退 APK 从 `414c06d` 构建，仅调整 versionCode 以允许在 924 user 上覆盖，保留 Android 应用数据。恢复后确认双端均为 0.3.2，并复核系统授权。
+如需恢复 0.3.2，可先正常停止候选 Mac 应用，核对自有 reverse 已移除，再用本地 [回退目录](../../android/cast/build/phase-evidence-archive/phase-1/rollback/) 中的原 Mac 应用恢复固定路径，并使用同证书的 `aico-cast-pro8-0.3.2-code6.apk` 同版本号覆盖安装。回退 APK 从 `414c06d` 构建，仅调整 versionCode 以允许在 924 user 上覆盖，保留 Android 应用数据。恢复后确认双端均为 0.3.2，并复核系统授权。
 
 ### 2026-12-02 · 授权后真实整屏与有声退出复验
 
@@ -79,7 +79,7 @@ Phase 2 以 Phase 1 已集成、双端协议冻结、T00 及 T02–T06/T30/T31 �
 | Android 已无活跃 Cast AudioTrack | 0.480（0.166–0.879） |
 | Android Cast 视频层消失 | 1.185（1.060–1.428） |
 
-本组 T00 真实整屏与系统音频链路通过，T02 有声退出的释放时限通过。独立锁屏、切应用与单独销毁 Surface 仍需对应实测。证据在 [Phase 1 本地目录](../../android/cast/build/phase-1-evidence/) 的 `audio-exit-timing-result.txt` 与 `audio-exit-persistent-result.txt`，临时设备注入探针已移除。
+本组 T00 真实整屏与系统音频链路通过，T02 有声退出的释放时限通过。独立锁屏、切应用与单独销毁 Surface 仍需对应实测。证据在 [Phase 1 本地目录](../../android/cast/build/phase-evidence-archive/phase-1/) 的 `audio-exit-timing-result.txt` 与 `audio-exit-persistent-result.txt`，临时设备注入探针已移除。
 
 ### 2026-12-02 · 实体 USB 和窗口真机复验
 
@@ -93,7 +93,7 @@ Phase 2 以 Phase 1 已集成、双端协议冻结、T00 及 T02–T06/T30/T31 �
 - **T06 双端传输压力及 Android 异常帧。** Mac 候选源码接入独立模拟 ADB 和不消费媒体的回环对端，密集换源触发发送上限，诊断回读一次 `send_queue_full` 和一次 `disconnected`。Android 用同一台 X08A 和候选 APK，经独立回环测试主机拒绝旧版空 OK、超长帧和截断 RESET，在真实 AVC 配置后的 200 帧非节流启动突发中关闭连接。该组为协议压力测试，临时 reverse 按归属移除，正式 Mac 应用恢复固定路径。无 DUMP 进程的阴性 Activity 启动仍待对应环境。
 - **T31 实机复核。** 运行中的正式候选仅监听 `127.0.0.1`，活跃设备通过 USB reverse 建立会话。回读 APK 与 Mac 固定路径的可执行文件仍对应报告中的候选产物。
 
-原始回执包括 `physical-usb-result.txt`、`window-current-result.txt`、`drag-release-result.txt`、`drag-switch-final.txt`、`mirror-black-edge-result.txt`、`switch-app-result.txt`、`live-diagnostics-check.txt`、`transport-queue-result.txt` 和 `android-transport-result.txt`，位于 [Phase 1 本地目录](../../android/cast/build/phase-1-evidence/)。设备上的临时拖拽探针已移除。
+原始回执包括 `physical-usb-result.txt`、`window-current-result.txt`、`drag-release-result.txt`、`drag-switch-final.txt`、`mirror-black-edge-result.txt`、`switch-app-result.txt`、`live-diagnostics-check.txt`、`transport-queue-result.txt` 和 `android-transport-result.txt`，位于 [Phase 1 本地目录](../../android/cast/build/phase-evidence-archive/phase-1/)。设备上的临时拖拽探针已移除。
 
 当前以 0.3.3 候选继续验收。仍待独立锁屏与单独销毁 Surface、拖拽期间动态撤销权限、无 DUMP 进程的阴性 Activity 启动，以及现场同拍延迟和音画偏移的量化证据。Phase 2 启动依赖这些门禁收尾、双端协议冻结、Phase 1 审核与集成。真实授权已恢复，Cast 继续使用原固定路径。
 
@@ -137,7 +137,7 @@ T30 已有用户手测通过回报。Phase 2 补画面延迟、触控延迟和�
 |---|---|---|
 | 画面端到端 | 在 Mac 打开 [T30 同拍页](../../mac/cast/tests/t30-capture.html)，选「画面延迟」。手机 120 或 240 FPS 同拍两块屏幕约 10–15 秒，保留至少 30 次两端号码都可辨认的跳变。 | 同一号码在两端首次出现的时间差，P95 ≤150 ms。 |
 | 触控响应 | 同页选「触控延迟」。手机继续高速同拍，确保能看清指尖接触 Pro 8 与 Mac 计数跳变。在 Pro 8 中央短点至少 30 次，相邻操作间稍停。 | 从指尖触屏到 Mac 计数跳变，P95 ≤200 ms。 |
-| 音画偏移 | 在 Mac 播放 [35 秒声光样片](../../../aico-deck-cast-p0/mac/cast/build/phase-0-fixture/av-sync-30fps.mp4)，手机普通带声录像拍 Pro 8 屏幕，麦克风靠近 Pro 8 并能区分两端发声。 | 对齐 Pro 8 的闪光与对应声音起点，记录方向、样本量与偏移；若录到两端发声，标记无法区分的样本。 |
+| 音画偏移 | 在 Mac 播放 [35 秒声光样片](../../android/cast/build/phase-evidence-archive/phase-0-mac-fixture/phase-0-fixture/av-sync-30fps.mp4)，手机普通带声录像拍 Pro 8 屏幕，麦克风靠近 Pro 8 并能区分两端发声。 | 对齐 Pro 8 的闪光与对应声音起点，记录方向、样本量与偏移；若录到两端发声，标记无法区分的样本。 |
 
 原片保留原始帧率和音轨。按实际拍摄帧率计时，统一复算 P50/P95 和音画偏移。PSS、CPU、呈现、退出重入和包体对照沿用阶段自动化证据，由执行方复核。
 
@@ -154,7 +154,7 @@ T30 已有用户手测通过回报。Phase 2 补画面延迟、触控延迟和�
 | T01 及 T30 基线 | 复算 0.3.0 H0/H1 三轮，呈现中位数 20.00/30.00 FPS，Android PSS 27.27/28.56 MiB，Mac RSS 54.95/54.97 MiB。60 FPS H2/H3 失败，H4 未测；AOA 仅协议版本 2 探测。以上不计作 0.3.2 或 Phase 1 的性能。 |
 | 现场量化及 Launcher | 五轮物理拔插、整屏真手势为前序用户回报。拔插首帧逐轮计时、同拍画面与触控 P95、音画偏移仍缺；天气、文件、快捷位和排序未回报完整证据。长时打断后的音乐页回收已定位并由用户接受。 |
 
-依据 [Phase 0 实测结果](../../../aico-deck-cast-p0/docs/acceptance/pro8-cast-next-phase-0-results.md) 及其本地 `blockers/`、`window-fix/` 采样。只读回查确认 X08A 924 user（API 28）前台在用 0.3.2/5，设备 APK 与 0.3.2 真机原件逐字节哈希一致；Mac 仍从 Phase 0 产物路径运行，现有 reverse 保留。本机无有效 macOS 代码签名身份，实测 ad hoc 更新不能承诺继承授权。后续真机候选需实查录屏、系统音频及辅助功能，使用工程约定中的固定路径和签名策略。
+依据 [Phase 0 实测结果](pro8-cast-next-phase-0-results.md) 及其本地 `blockers/`、`window-fix/` 采样。只读回查确认 X08A 924 user（API 28）前台在用 0.3.2/5，设备 APK 与 0.3.2 真机原件逐字节哈希一致；Mac 仍从 Phase 0 产物路径运行，现有 reverse 保留。本机无有效 macOS 代码签名身份，实测 ad hoc 更新不能承诺继承授权。后续真机候选需实查录屏、系统音频及辅助功能，使用工程约定中的固定路径和签名策略。
 
 ### 代码质量、构建和包体对照
 
@@ -202,7 +202,7 @@ Phase 0 的 T31 静态复核通过。两端继续使用 `127.0.0.1` 与 USB ADB 
 | T30 性能 | 已复算前序 H0/H1 同机三轮。用户回报画面及触控延迟通过，目前缺 ≥30 组同拍原始样本和可核验 P95（分别 ≤150 ms、≤200 ms）。Phase 1 无候选可做三轮增量或 30 轮退出重入。 |
 | T19 / T32 音画与 Launcher | 用户回报声音同步，声光偏移缺量化记录；短时焦点让出后可续播，Mac 持续出声约 30 秒后停止则 Launcher 音乐未续播。天气、文件、快捷位和排序未报告。保留原共存缺口及 Phase 4 的音频相关用例。 |
 
-行为证据取自 [Phase 0 用户手测复核](../../../aico-deck-cast-p0/docs/acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--用户手测复核)。本次完成源码、产物和记录交叉核对，未重复执行有操作的真机用例。
+行为证据取自 [Phase 0 用户手测复核](pro8-cast-next-phase-0-results.md#2026-12-01--用户手测复核)。本次完成源码、产物和记录交叉核对，未重复执行有操作的真机用例。
 
 ### 双端重建与包体复核
 
@@ -227,7 +227,7 @@ Phase 0 的 T31 静态复核通过。两端继续使用 `127.0.0.1` 与 USB ADB 
 ## 首次准入审计 · 集成与前序门禁
 
 - `git fetch origin` 后，`origin/dev/deck` 为 `3e6612c`，本地 `dev/deck` 为规范提交 `28557d0`，Phase 0 候选 `a6b89f60506f8751f0569f6a51cd21e51195040b` 直接继承 `28557d0`，仅由 `codex/cast-phase-0` 持有。两工作树在审计开始时干净。`git diff --check` 及 Git 连通性检查通过。独立 Phase 1 分支及路径经检查尚未占用，待准入后创建。
-- Phase 0 提交包含 Mac `Stream.swift`、`main.swift` 的 `CAST_QA` 测试档、帧标记与计数，以及交接和结果文档。接收端、协议、权限和依赖无差异。20/30 FPS 正式档仍由现行 `VideoMode` 决定。审计读取 [Phase 0 工作树实测结果](../../../aico-deck-cast-p0/docs/acceptance/pro8-cast-next-phase-0-results.md)及[本地原始采样](../../../aico-deck-cast-p0/android/cast/build/phase-0-evidence/)，并重新运行其中的 `aggregate.py` 核对数据。报告也可通过 `git show a6b89f6:docs/acceptance/pro8-cast-next-phase-0-results.md` 查阅。
+- Phase 0 提交包含 Mac `Stream.swift`、`main.swift` 的 `CAST_QA` 测试档、帧标记与计数，以及交接和结果文档。接收端、协议、权限和依赖无差异。20/30 FPS 正式档仍由现行 `VideoMode` 决定。审计读取 [Phase 0 工作树实测结果](pro8-cast-next-phase-0-results.md)及[本地原始采样](../../android/cast/build/phase-evidence-archive/phase-0/)，并重新运行其中的 `aggregate.py` 核对数据。报告也可通过 `git show a6b89f6:docs/acceptance/pro8-cast-next-phase-0-results.md` 查阅。
 - `T00` 部分通过。新版 USB 免码启动、整屏出帧、窗口切换和关窗提示、整屏注入手势、黑边、音频播放链路与正常退出有前序真机证据。窗口能出帧，但注入点击未到达目标 Cocoa 窗口。当前 Mac 仍只回读到「UU远程 1」会话显示器，实体屏无遮挡复测尚缺。真实手指、光学画面和触控 P95、音画偏移、物理拔插与 Launcher 共存待补。`T01` 已取得 60 FPS 不达标的结论，`H4` 未测。AOA 仅确认 `GET_PROTOCOL` 回包版本 2。两项实验各自保留原判定。
 - 本轮只读回查 X08A 924 user、API 28，Cast 0.3.0/3 在装，APK SHA-256 与 Phase 0 记录一致。旧 Vibe 接收包和 Launcher 仍在装，设备前台为 Mico 锁屏页，Cast 无运行进程，ADB reverse 列表为空。回查期间未更改设备设置、启动投屏或安装任何包。
 
@@ -294,6 +294,6 @@ Phase 0 的 T31 静态复核通过。两端继续使用 `127.0.0.1` 与 USB ADB 
 
 ## 启动条件与回退
 
-1. 在实体屏无遮挡环境补测窗口与真手指，复查遮挡时防误派。用手机同拍各取至少 30 组画面和触控样本，分别核对 P95 ≤150 ms 和 ≤200 ms，并采集 Pro 8 声画偏移。五次实体拔插记录 ADB 在线至首帧（目标 ≤5 秒），并核验 Launcher 音乐焦点及天气、文件、快捷位。条件和步骤沿用 [Phase 0 现场补测](../../../aico-deck-cast-p0/docs/acceptance/pro8-cast-next-phase-0-results.md#现场补测)。结果回填 Phase 0，重新审核门禁。
+1. 在实体屏无遮挡环境补测窗口与真手指，复查遮挡时防误派。用手机同拍各取至少 30 组画面和触控样本，分别核对 P95 ≤150 ms 和 ≤200 ms，并采集 Pro 8 声画偏移。五次实体拔插记录 ADB 在线至首帧（目标 ≤5 秒），并核验 Launcher 音乐焦点及天气、文件、快捷位。条件和步骤沿用 [Phase 0 现场补测](pro8-cast-next-phase-0-results.md#现场补测)。结果回填 Phase 0，重新审核门禁。
 2. 由用户批准集成后，确认目标集成引用包含规范和已验收的 Phase 0 交付。再从该核验过的提交创建 `codex/cast-phase-1` 与 `../aico-deck-cast-p1`。本轮无设备或应用变更需要回退，审计文档留在当前工作树供集成时采用。
 3. Phase 2 以已集成的 Phase 1 和冻结的双端协议为前置，要求核心投屏回归、T02–T06、阶段性能和范围检查通过，30 轮退出重入无持续资源增长。
