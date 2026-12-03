@@ -319,16 +319,16 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void fitVideo() {
         if (width <= 0 || height <= 0 || root.getWidth() <= 0 || root.getHeight() <= 0) return;
-        int available = root.getHeight();
-        if (inputPanel != null && inputPanel.getVisibility() == View.VISIBLE) {
-            available -= inputPanel.getHeight();
-        }
+        int panelHeight = inputPanelVisible() ? inputPanel.getHeight() : 0;
+        int available = root.getHeight() - panelHeight;
         if (available <= 0) return;
         if (videoAreaHeight != available) {
             releaseInput();
             videoAreaHeight = available;
-            FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
-            area.height = available;
+        }
+        FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
+        if (area.bottomMargin != panelHeight) {
+            area.bottomMargin = panelHeight;
             videoArea.setLayoutParams(area);
         }
         viewport.layout(root.getWidth(), available, width, height);
