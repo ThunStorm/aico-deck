@@ -159,7 +159,7 @@ android/launcher/build.sh music
 |---|---|
 | [Aico Deck 桌面](../android/launcher/build/aico-deck-pro8.apk) | `local.aicodeck.pro8`，0.2.0，versionCode 11 |
 | [Aico 音乐](../android/launcher/build/aico-music-pro8.apk) | `local.aicodeck.pro8.music`，0.2.0，versionCode 3 |
-| [Aico Deck 投屏 0.3.0 回拉 APK](../android/cast/build/phase-0-evidence/installed.apk) | `local.aicodeck.pro8.cast`，0.3.0，versionCode 3 |
+| [Aico Deck 投屏 0.3.0 回拉 APK](../android/cast/build/phase-evidence-archive/phase-0/installed.apk) | `local.aicodeck.pro8.cast`，0.3.0，versionCode 3 |
 | [Mac 投屏应用](../mac/cast/build/aico-cast-mac.zip) | `local.aicodeck.mac.cast`，0.3.0 |
 
 四个构建入口已在改名后的目录运行成功，三个 APK 的包名和版本已回读，Mac 应用签名与 ZIP 已校验。Mac 端需要重新获得录屏和辅助功能授权。新版接收端与新版 Mac 端配套。独立音乐仍为可选交付，桌面和投屏仍处于原型阶段。
@@ -209,3 +209,12 @@ Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pr
 ### 2026-12-03 · Phase 6 本地集成与 Phase 7 接续
 
 用户批准将 Phase 6 集成本地 `dev/deck`，并取消 Phase 7 启动门禁。集成使用经过验证的 `b0a4074` 双端代码及后续验收文档。T24 逐任务状态、T26 正式 App 的 Mac 本机授权移至[最终验收清单](acceptance/pro8-cast-next-acceptance.md#phase-6-转入最终验收的待办)。后续从本地集成提交建立 Phase 7 独立 Worktree。
+
+
+### 2026-12-03 · Cast Phase 7 实验及最终验收
+
+已审计 Phase 6 本地集成 `7d8a85f`、最终产品代码 `b0a4074`、固定签名包与 X08A 回拉，从实际集成提交建立 `codex/cast-phase-7` 和独立工作树 `aico-deck-cast-p7`。以原 0.7.0/13 双端做正式链路回归，实验在隔离产物运行。X08A 60 FPS 两档均断流，保留 20/30 FPS。AOA 读到协议 2，继续使用 USB ADB。独立音箱取得 USB PCM 到 AudioTrack 及退出释放的隔离验证，多指验证了现有输入取消和释放。麦克风、Mac 睡眠与 LX04 按各自现场条件验收。新增 T19 单音源声光取证页。用户确认两小时长稳通过，本轮实测保留 2,880.68 秒与 49 个同一 USB 会话的呈现样本。最终三轮有效标准档实显 30.00 FPS，另有合成源冷启后四次断开样本；X08A 有声休眠按系统事件计时最慢 0.479 秒释放，唤醒后保持停止。逐项实测、冷启与静态交互偏差、包体见 [Phase 7 结果](acceptance/pro8-cast-next-phase-7-results.md)。当前能力、自动化入口和现场步骤见 [自测手册](acceptance/pro8-cast-next-field-check.md) 与 [记录模板](acceptance/pro8-cast-next-field-record.md)。发布继续以原 P0 验收与用户批准为准。
+
+### 2026-12-03 · Cast Phase 7 现场联测
+
+X08A 924 上五轮实体 USB 拔插最慢 1.799 秒。原生触控基础、出声与实际音量、正式终端含物理断线清理有现场证据。Launcher 的短时音频焦点自动恢复，35 秒后未自动续播。T30 由用户确认通过并免当前版同拍量化。持键撤权剩余分项保留，已确认撤权停止媒体且左键松开。现场发现搜狗下箭头收起后黑块和控制台返回退出投屏，两项的 Android 修复分别是 `765557a`、`d26c89f`，同签名候选用户均确认通过。正式双端继续沿用原 0.7.0/13。两端的重启取消流程均已验证。仅观看和实体有声锁屏已验。Mac 实际睡眠约 10 秒后，确认须在本机解锁并点「开始自动连接」，之后恢复画面。实体 Mi Monitor 上已验证独立扩展、左右排列、移窗、触控及拔线回镜像；一次输入失效在切换仅观看后恢复，右侧复验未重现。隔离音箱与麦克风已现场取样，临时包已清理。最终源代码版本定版为 Cast 0.7.1/14，含两个现场修复；0.7.1/14 配套包已定版，哈希和清理记录见当前验收记录。推送提交在该节更新。详见 [现场联测与定版](acceptance/pro8-cast-next-phase-7-results.md#定版-07114--2026-12-03)。

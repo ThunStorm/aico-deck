@@ -9,7 +9,7 @@
 | Pro 8 | X08A，`XiaoAiTongXue/mi_x08a/mi_x08a:9/PPR1.180610.011/924:user/dev-keys`，API 28，`armeabi-v7a,armeabi`，1280 × 800、160 dpi，MemTotal 986128 kB，WebView 72.0.3626.121 |
 | Mac | Mac16,10，arm64，macOS 26.6.2 (25G83)，Xcode Command Line Tools；发行版录屏和辅助功能由用户手动授权。整屏回归捕获当前 Mac 的 1920 × 1080 会话显示器「UU远程 1」。实体显示器共存仍需验证。 |
 | USB | 单台已授权 X08A；经 USB 2.0 Hub，设备 `0e8d:201c`、High-Speed 枚举。线材型号未记录。 |
-| Android APK | [0.3.0 安装回拉 APK](../../android/cast/build/phase-0-evidence/installed.apk)，`local.aicodeck.pro8.cast`，25,003 B，min/targetSdk 28，无 JNI；SHA-256 `d79c160a762dff3b6ed5692f2dcb5e6e4be00923671ba46ab6b9fcf1a1d988d3` |
+| Android APK | [0.3.0 安装回拉 APK](../../android/cast/build/phase-evidence-archive/phase-0/installed.apk)，`local.aicodeck.pro8.cast`，25,003 B，min/targetSdk 28，无 JNI；SHA-256 `d79c160a762dff3b6ed5692f2dcb5e6e4be00923671ba46ab6b9fcf1a1d988d3` |
 | Android 安装与签名 | 同一现有开发证书 SHA-256 `9d419eaa0b5ef1b151a9b18318c1a902e10314c9c193cd24ddfc2a0e503a2af0`。新版并行安装成功，回拉与产物逐字节一致。旧 `local.vibeconsole.pro8.cast` versionCode 2 仍在装。 |
 | Mac 发行 ZIP | [aico-cast-mac.zip](../../mac/cast/build/aico-cast-mac.zip)，`local.aicodeck.mac.cast`，0.3.0/3，arm64，min macOS 14，ad hoc 签名通过严格校验，ZIP 完整校验通过。136,448 B，App 磁盘占用 416 KiB（`du -sk`）；SHA-256 `b85578aede785242a927a8cd6805cd3cf021a76a3bf877861ee96c0d8194e29d` |
 | Mac QA ZIP | [aico-cast-mac.zip](../../mac/cast/build/qa/aico-cast-mac.zip)，148,453 B，SHA-256 `10d27aa70e59f92083a09f5caf5a2e66331711136244f897b8f6e8eb1a9b4a21`；与正式 ZIP 分目录构建。 |
@@ -87,13 +87,13 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 ## 现场补测
 
 1. 启动独立工作树的发行版 Mac 应用，使用已授权的 USB 线和 Android 新版接收包。关闭旧 Mac 主机。Pro 8 验证真实手指单击、双击、长按右键、拖动、双指滚动，分别走整屏和测试窗口，轻触整屏上下黑边检查 Mac 无点击。窗口移至遮挡后再测当前窗口命中。
-2. 用手机 120/240 FPS 模式同拍 Mac 和 Pro 8。Mac 播放本地有时间码的运动画面或[本轮声光样片](../../mac/cast/build/phase-0-fixture/av-sync-30fps.mp4)。逐帧标注同一时间码、指尖触屏与 Mac 窗口反馈，各取至少 30 组，分别算画面和触控 P50/P95。取有音轨的同拍录像，比较接收屏闪光与 Pro 8 扬声器哔声，记录 A/V 偏移符号和范围。若高速录像不保留声音，另用保留音轨的普通录像取声光偏移。确保能区分 Mac 本地和 Pro 8 输出。旧历史 129 ms 和本轮解码首帧均不参与这些端到端统计。
+2. 用手机 120/240 FPS 模式同拍 Mac 和 Pro 8。Mac 播放本地有时间码的运动画面或[本轮声光样片](../../android/cast/build/phase-evidence-archive/phase-0-mac-fixture/phase-0-fixture/av-sync-30fps.mp4)。逐帧标注同一时间码、指尖触屏与 Mac 窗口反馈，各取至少 30 组，分别算画面和触控 P50/P95。取有音轨的同拍录像，比较接收屏闪光与 Pro 8 扬声器哔声，记录 A/V 偏移符号和范围。若高速录像不保留声音，另用保留音轨的普通录像取声光偏移。确保能区分 Mac 本地和 Pro 8 输出。旧历史 129 ms 和本轮解码首帧均不参与这些端到端统计。
 3. 让本地试音持续播放时点「退出」，记录声音、视频与输入在 3 秒内是否停止；重入后拔插数据线五次，分别记录 ADB 在线时刻和首帧。实体屏连接后再补扩展显示；观察 Launcher 音乐焦点及返回、天气、文件、已固定应用和原排序。保留原设置。
 4. 本地 QA 单档由 `VIBE_CAST_TEST_SECONDS=125 'mac/cast/build/qa/Aico Deck Cast.app/Contents/MacOS/AicoCast' --test-pattern --test-profile=H1` 启动，H0–H3 各替换档名。运行前正常退出发行主机，确保无其他会话占用 `tcp:28761`。按[硬件手册](../reference/pro8-cast-next-hardware-test.md)采集，不关闭 USB 调试。
 
 ## 证据、回退和 Phase 1 门禁
 
-主要本地证据在 [Phase 0 采样目录](../../android/cast/build/phase-0-evidence/)，包含环境、档位采样、音频与退出、触控延迟和 AOA 原始结果。Mac 构建的 QA 配置及帧计数在 `Stream.swift`、`main.swift`，重新构建普通 Mac 应用并验证了签名和 QA 标记隔离。没有新增依赖，未改变双端通信协议。旧 Mac 主机已正常退出，旧 Android Cast 未卸载。测试结束双端主机与接收进程均不在运行，ADB reverse 无本次残留，临时设备探针已清理。可通过启动原有 Vibe 双端回退。
+主要本地证据在 [Phase 0 采样目录](../../android/cast/build/phase-evidence-archive/phase-0/)，包含环境、档位采样、音频与退出、触控延迟和 AOA 原始结果。Mac 构建的 QA 配置及帧计数在 `Stream.swift`、`main.swift`，重新构建普通 Mac 应用并验证了签名和 QA 标记隔离。没有新增依赖，未改变双端通信协议。旧 Mac 主机已正常退出，旧 Android Cast 未卸载。测试结束双端主机与接收进程均不在运行，ADB reverse 无本次残留，临时设备探针已清理。可通过启动原有 Vibe 双端回退。
 
 ## 2026-12-01 · 用户手测复核
 
@@ -120,7 +120,7 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 
 | 产物 | 大小 / SHA-256 |
 |---|---|
-| [0.3.1 安装回拉 APK](../../android/cast/build/phase-0-evidence/blockers/installed-0.3.1-final.apk) | 25,003 B · `6b5e0e1ceb0d58d153d141201966c17a837c3c9a310a3298509d13fca562f726` |
+| [0.3.1 安装回拉 APK](../../android/cast/build/phase-evidence-archive/phase-0/blockers/installed-0.3.1-final.apk) | 25,003 B · `6b5e0e1ceb0d58d153d141201966c17a837c3c9a310a3298509d13fca562f726` |
 | [0.3.1 Mac ZIP](../../mac/cast/build/repair/aico-cast-mac.zip) | 140,703 B · `a547e8815a400f365d090f1301d245677f13dc048152b97967e3d7e6d7ef494e` |
 
 构建使用 `android/cast/build.sh` 与 `VIBE_CAST_BUILD_DIR="$PWD/mac/cast/build/repair" mac/cast/build.sh`。双端编译、APK 同签名升级和 Mac 签名、ZIP 检查通过。
@@ -130,7 +130,7 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 - **Launcher 音乐长打断已定位，用户同意接受现有行为。** 在已播放的 Launcher 曲目上用 0.3.0 播放 36 秒 Mac 试音。22:17:43 看到 Launcher `LOSS_TRANSIENT`、Cast 持有临时焦点，22:17:59.498 在试音仍进行时出现 `Releasing idle music view`，22:18:19 停声后的焦点采样显示 Cast 已释放焦点，旧 Launcher 播放器未恢复。该情况按现有离开音乐页后的空闲回收记录，移出本轮修复及 Phase 1 阻塞条件。未改变 Launcher 的资源回收或音频策略。
 - 继续按已定阶段处理窗口填充、双端出声开关及无线麦监听回声。此候选保持原视口模式、媒体配置与音频焦点策略。
 
-本轮主要真机日志位于 [Phase 0 阻塞复测采样](../../android/cast/build/phase-0-evidence/blockers/)。
+本轮主要真机日志位于 [Phase 0 阻塞复测采样](../../android/cast/build/phase-evidence-archive/phase-0/blockers/)。
 
 **授权前门禁。** 正常与冷启动重进通过自动化观察；长打断后的音乐页回收由用户接受。指定窗口的 Mac 层命中已验证，最终 0.3.1 的 Pro 8 到 Mac 窗口完整输入链路待 Mac 系统授权，Phase 1 暂未启动。
 
@@ -168,4 +168,4 @@ H2/H3 均实际选择 MTK 硬解并出首帧，单个会话持续时间不足以
 
 轮询确认新窗口尺寸稳定后，Mac 重新配置采集和 AVC 流。窗口尺寸与当前画面不一致时，Mac 释放正在拖拽的输入并屏蔽触控。VC2 的 AVC CONFIG 标志第 1 位标记窗口，窗口触控附随当前首个视频帧的 64 位时间戳，主机据此丢弃上一窗口几何的输入。整屏继续使用 9 字节触控负载。窗口填充和触控需要 0.3.2 双端搭配；旧 Android 端能解码新 Mac 的窗口视频，旧格式窗口触控会被新版 Mac 丢弃。没有新增依赖。
 
-证据位于本地 [窗口专项采样目录](../../android/cast/build/phase-0-evidence/window-fix/)，包含 `geometry-result.txt`、`receiver-geometry.txt`、`wireless-result.txt`、`close-window-only-result.txt` 和 `reentry-smoke.txt`。30 分钟及 2 小时稳定性、多显示器回退和现场光学延迟沿用先前计划。本轮为窗口专项修复，停在 Phase 0。
+证据位于本地 [窗口专项采样目录](../../android/cast/build/phase-evidence-archive/phase-0/window-fix/)，包含 `geometry-result.txt`、`receiver-geometry.txt`、`wireless-result.txt`、`close-window-only-result.txt` 和 `reentry-smoke.txt`。30 分钟及 2 小时稳定性、多显示器回退和现场光学延迟沿用先前计划。本轮为窗口专项修复，停在 Phase 0。

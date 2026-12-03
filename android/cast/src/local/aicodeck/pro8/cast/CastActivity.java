@@ -47,6 +47,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class CastActivity extends Activity implements SurfaceHolder.Callback {
+    private static final int OPEN_CONTROL_DECK = 1;
     private FrameLayout root, videoArea;
     private CastInputPanel inputPanel;
     private LinearLayout mousePanel;
@@ -319,16 +320,16 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void fitVideo() {
         if (width <= 0 || height <= 0 || root.getWidth() <= 0 || root.getHeight() <= 0) return;
-        int available = root.getHeight();
-        if (inputPanel != null && inputPanel.getVisibility() == View.VISIBLE) {
-            available -= inputPanel.getHeight();
-        }
+        int panelHeight = inputPanelVisible() ? inputPanel.getHeight() : 0;
+        int available = root.getHeight() - panelHeight;
         if (available <= 0) return;
         if (videoAreaHeight != available) {
             releaseInput();
             videoAreaHeight = available;
-            FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
-            area.height = available;
+        }
+        FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
+        if (area.bottomMargin != panelHeight) {
+            area.bottomMargin = panelHeight;
             videoArea.setLayoutParams(area);
         }
         viewport.layout(root.getWidth(), available, width, height);
@@ -475,10 +476,19 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void openDeck() {
         stopForLifecycle(1, "正在返回控制台");
-        if (deckApp == null) startActivity(new Intent()
-            .setClassName(this, getPackageName() + ".ControlDeck")
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
-        finish();
+        if (deckApp != null) {
+            finish();
+        } else {
+            startActivityForResult(new Intent(this, ControlDeckActivity.class), OPEN_CONTROL_DECK);
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != OPEN_CONTROL_DECK || resultCode != RESULT_OK) return;
+        awaitingUser = false;
+        recoveries = 0;
+        startIfReady();
     }
 
     private void chooseInput() {

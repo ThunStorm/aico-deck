@@ -31,7 +31,7 @@
 
 ### 真机回归与待手测
 
-下表绑定同签名安装的 0.4.0/8。ADB 手势注入和 Cocoa 回执单列为实机自动化证据；实体触摸、光学同拍和物理拔插另验。原始采样见 [Phase 2 本地证据](../../../aico-deck-cast-p2/android/cast/build/phase-2-evidence/)。
+下表绑定同签名安装的 0.4.0/8。ADB 手势注入和 Cocoa 回执单列为实机自动化证据；实体触摸、光学同拍和物理拔插另验。原始采样见 [Phase 2 本地证据](../../android/cast/build/phase-evidence-archive/phase-2/)。
 
 | 用例 | 结果 |
 |---|---|
@@ -77,7 +77,7 @@ Phase 3 可从包含双端候选和本次验收调整的实际集成提交创建
 
 ### 本地回退
 
-最终候选已放入主工作树固定 `Build` 入口。恢复时先正常退出该 Mac 应用，等待其自有 USB reverse 清理，再从 [配套回退目录](../../../aico-deck-cast-p2/android/cast/build/phase-2-evidence/rollback/) 恢复原 `Aico Deck Cast.app`，并将同证书的 `aico-cast-pro8-0.3.4-code8.apk` 覆盖到 X08A。该 APK 保留 0.3.4 版本名与代码，只将 versionCode 提高到 8 以便覆盖 924 user 安装；回退后核对两端版本、权限、画面与触控。
+最终候选已放入主工作树固定 `Build` 入口。恢复时先正常退出该 Mac 应用，等待其自有 USB reverse 清理，再从 [配套回退目录](../../android/cast/build/phase-evidence-archive/phase-2/rollback/) 恢复原 `Aico Deck Cast.app`，并将同证书的 `aico-cast-pro8-0.3.4-code8.apk` 覆盖到 X08A。该 APK 保留 0.3.4 版本名与代码，只将 versionCode 提高到 8 以便覆盖 924 user 安装；回退后核对两端版本、权限、画面与触控。
 
 ## 历史准入记录
 
