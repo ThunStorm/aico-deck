@@ -149,6 +149,7 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private let mode: VideoMode
     private weak var host: CastHost?
     private var stream: SCStream?
+    private var startingScreen: DispatchGroup?
     private var timer: DispatchSourceTimer?
     private var encoder: VTCompressionSession?
     private var lastImage: CVPixelBuffer?
@@ -188,7 +189,8 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         self.generation = generation
     }
 
-    func start() async throws {
+    @MainActor func start() async throws {
+        try Task.checkCancellation()
         switch source {
         case .pattern:
             queue.async {
@@ -227,9 +229,16 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             let stream = SCStream(filter: filter, configuration: settings, delegate: self)
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+            let starting = DispatchGroup()
+            starting.enter()
+            startingScreen = starting
             self.stream = stream
+            defer {
+                startingScreen = nil
+                starting.leave()
+            }
             try await stream.startCapture()
-            if Task.isCancelled { stop(); throw CancellationError() }
+            try Task.checkCancellation()
             queue.async {
                 guard !self.stopped else { return }
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -241,10 +250,21 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         }
     }
 
-    func stop() {
+    @MainActor func stop(onStopped: (@Sendable () -> Void)? = nil) {
+        let stopping = DispatchGroup()
         let previous = stream
         stream = nil
-        if let previous { previous.stopCapture { _ in } }
+        if let previous {
+            stopping.enter()
+            if let startingScreen {
+                startingScreen.notify(queue: .main) {
+                    previous.stopCapture { _ in stopping.leave() }
+                }
+            } else {
+                previous.stopCapture { _ in stopping.leave() }
+            }
+        }
+        stopping.enter()
         queue.async {
             self.stopped = true
             self.timer?.cancel()
@@ -252,7 +272,9 @@ final class CastStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             if let encoder = self.encoder { VTCompressionSessionInvalidate(encoder) }
             self.encoder = nil
             self.lastImage = nil
+            stopping.leave()
         }
+        if let onStopped { stopping.notify(queue: queue, execute: onStopped) }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

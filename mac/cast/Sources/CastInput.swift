@@ -5,10 +5,10 @@ import ScreenCaptureKit
 
 final class CastInput {
     private let source: CastSource
-    private static let modifiers: [(CGKeyCode, CGEventFlags)] = [
+    static let modifiers: [(CGKeyCode, CGEventFlags)] = [
         (55, .maskCommand), (58, .maskAlternate), (59, .maskControl), (56, .maskShift)
     ]
-    private static let keys: Set<UInt8> = [
+    static let keys: Set<UInt8> = [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
         24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 43, 44, 45,
         46, 47, 48, 49, 51, 53, 96, 97, 98, 99, 100, 101, 103, 109, 111, 115, 116, 117, 118,

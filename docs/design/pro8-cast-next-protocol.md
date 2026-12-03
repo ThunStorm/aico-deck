@@ -132,3 +132,21 @@ stateDiagram-v2
 | 22 VIDEO_PRESSURE | Mac → Pro 8 | 10 B，`u64 generation \\| u8 congested \\| u8 reduced`，两个状态字节均为 0/1。仅在状态转变时推送。 |
 
 MAC_ACTION 受既有认证、序号与代次校验，要求已发 CONFIG、可控、未切源且辅助功能仍有效。Mac 按动作再次检查来源、拓扑与窗口可见性。重启及关机先由接收端显式确认请求，再由 Mac 本机确认；Mac 确认期间冻结该会话的远程输入，继续前关闭投屏并请求 macOS 原生对话框。
+
+## 11. Phase 5 USB Control Deck
+
+0.6.0 复用同一 USB reverse、127.0.0.1、DUMP 回授与一次性凭据。普通投屏 HELLO 保持 40 B 和既有协商。Control Deck 必须协商 `0x0080`，HELLO 追加 `u8 kind`：1 为纯控制（41 B），2 为应用投屏交接（73 B，后接 32 B 十六进制 nonce）。旧 Mac 不识别新增长度，设备显示配套版本提示。旧设备可继续连接新版 Mac 的普通投屏。REJECT 新增 3（交接失效或录屏权限不可用）和 4（普通投屏尚无来源）。
+
+| 消息 | 方向 | 负载 |
+|---|---|---|
+| 23 DECK_ACTION | Pro 8 → Mac | 25–172 B。24 B 既有控制头，后接 `u8 action` 与下表参数 |
+| 23 DECK_ACTION | Mac → Pro 8 | 17 B，`u64 generation + u64 request_sequence + u8 status`。0 完成或可交接，1 只读或辅助功能权限不足，2 启动或音量失败，3 无窗口，4 动作/参数无效，5 缺录屏权限，6 没有匹配的可操作焦点，7 忙 |
+
+| 动作 | 参数与校验 |
+|---|---|
+| 1 启动应用、2 定位窗口 | 1–113 B ASCII bundle ID，按 Launch Services 或当前运行的同 ID 应用解析 |
+| 3 自定义快捷键 | `u8 Quartz key + u8 modifiers + bundle ID`。沿用 KEY 的键码表及低四位修饰键。核对前台 PID 与 AX 焦点，拒绝安全输入；仅向目标 PID 派发一组按下和抬起 |
+| 4 调整 Mac 音量 | `u8 direction`，0 减、1 加。使用默认输出，失败返回状态 |
+| 5 准备应用投屏 | `u8 source + u8 quality + 32 B nonce + bundle ID`。source 为 0 应用窗口、1 窗口所在显示器，quality 沿用四档编号。仅用户选全屏投屏时检查录屏授权、启动/定位应用并有界等待可共享来源。成功缓存候选最多 15 秒，用一次 nonce 启动新投屏会话；失败保持纯控制 |
+
+纯控制只处理 6、13、23，禁止音视频、通用键鼠、剪贴板及投屏系统动作；普通投屏禁止收到 23。沿用 epoch、generation、严格递增序号和挂起动作上限 1，动作间隔至少 150 ms。退后台、灭屏、退出关闭设备会话；Mac 锁屏结束 USB 会话。一步交接成功后 Android 先结束控制连接，再经 DUMP 获取新凭据。返回时先停止投屏，Mac 等待既有捕获与编码清理后再执行控制动作。公开 Launcher 入口忽略外部参数，内部投屏 Activity 只接受本包的交接数据。普通 Launcher 通过已存在的应用列表和固定入口功能打开 Cast 的 `.ControlDeck` 别名。

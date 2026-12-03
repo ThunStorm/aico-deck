@@ -34,14 +34,25 @@ final class CastConnection {
         void video(CastConnection from, int width, int height, int flags, long generation);
     }
 
+    interface DeckListener extends Listener {
+        void deckResult(CastConnection from, long request, int status);
+        default void waiting(CastConnection from, String reason) {}
+        default void sources(CastConnection from, long generation, String payload) {}
+        default void textResult(CastConnection from, long generation, long request, boolean sent) {}
+        default void clipboard(CastConnection from, long generation, long request, int status, String text) {}
+        default void actionResult(CastConnection from, long generation, long request, int status) {}
+        default void congestion(CastConnection from, long generation, boolean congested, boolean reduced) {}
+        default void video(CastConnection from, int width, int height, int flags, long generation) {}
+    }
+
     private static final String TAG = "AicoCast";
     private static final int PORT = 28761;
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
-        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19, ACTION = 21, CONGESTION = 22;
+        STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19, ACTION = 21, CONGESTION = 22, DECK_ACTION = 23;
     static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
     private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
-    private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040;
+    private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040, DECK = 0x0080;
     static final int CLIPBOARD_OFF = 0, CLIPBOARD_ON = 1, CLIPBOARD_PUSH = 2, CLIPBOARD_PULL = 3;
     static final int TEXT_LIMIT = 64 * 1024;
     private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
@@ -51,6 +62,7 @@ final class CastConnection {
     private final String token;
     private final String reopenRequest;
     private final Listener listener;
+    private final String handoff;
     private volatile boolean closed;
     private volatile Socket socket;
     private volatile ArrayBlockingQueue<byte[]> touches;
@@ -64,11 +76,17 @@ final class CastConnection {
     private final Thread worker = new Thread(this::run, "cast-receiver");
 
     CastConnection(Context context, Surface surface, String token, String reopenRequest, boolean sound, float volume, Listener listener) {
+        this(context, surface, token, reopenRequest, sound, volume, null, listener);
+    }
+
+    CastConnection(Context context, Surface surface, String token, String reopenRequest,
+                   boolean sound, float volume, String handoff, Listener listener) {
         this.context = context;
         this.surface = surface;
         this.token = token;
         this.reopenRequest = reopenRequest;
         this.listener = listener;
+        this.handoff = handoff;
         this.sound = sound;
         this.volume = volume;
     }
@@ -126,6 +144,12 @@ final class CastConnection {
         if (text.isEmpty() || text.length() > TEXT_LIMIT || text.indexOf(0) >= 0) return null;
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         return bytes.length <= TEXT_LIMIT ? bytes : null;
+    }
+
+    long deckAction(byte[] action) {
+        if (!(listener instanceof DeckListener) || epoch == 0 || closed || action.length > 148) return 0;
+        send(control(DECK_ACTION, action.length, generation).put(action).array());
+        return sequence;
     }
 
     void requestSources() { send(control(SOURCES, 0, generation).array()); }
@@ -226,19 +250,33 @@ final class CastConnection {
     private void receive(Socket next) throws IOException {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
-        write(out, HELLO, ByteBuffer.allocate(40).put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
-            .putShort((short) VERSION).putShort((short) (CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES)).array());
+        boolean deck = listener instanceof DeckListener;
+        int kind = deck ? 1 : handoff == null ? 0 : 2;
+        int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES;
+        int offered = kind == 0 ? base : base | DECK;
+        ByteBuffer hello = ByteBuffer.allocate(kind == 0 ? 40 : kind == 1 ? 41 : 73)
+            .put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
+            .putShort((short) VERSION).putShort((short) offered);
+        if (kind != 0) hello.put((byte) kind);
+        if (handoff != null) hello.put(handoff.getBytes(StandardCharsets.US_ASCII));
+        write(out, HELLO, hello.array());
         int first = in.read();
         if (first < 0) throw new Incompatible();
         int length = in.readInt();
         if (first == REJECT) {
-            if (length != 1 || in.readUnsignedByte() != 1) throw new Incompatible();
-            return;
+            if (length != 1) throw new Incompatible();
+            int reason = in.readUnsignedByte();
+            if (reason == 3 || reason == 4) {
+                listener.ended(this, false, reason == 3 ? "应用投屏请求已失效，请返回控制台重试" : "请在 Mac 选择投屏来源，或从控制台启动应用");
+                return;
+            }
+            if (reason != 1) throw new Incompatible();
+            throw new IOException("expired credential");
         }
         if (first != OK || length != 20 || in.readUnsignedShort() != VERSION) throw new Incompatible();
         int capabilities = in.readUnsignedShort();
         if ((capabilities & CAPABILITIES) != CAPABILITIES ||
-            (capabilities & ~(CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES)) != 0) throw new Incompatible();
+            (capabilities & ~offered) != 0 || (kind != 0 && (capabilities & DECK) == 0)) throw new Incompatible();
         receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
         virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
         receiverFeatures = (capabilities & RECEIVER_FEATURES) != 0;
@@ -285,7 +323,13 @@ final class CastConnection {
                     send(ByteBuffer.allocate(9).put((byte) HEARTBEAT).putLong(epoch).array());
                     continue;
                 }
-                if (type == RESET && size >= 8 && size <= 520) {
+                if (deck) {
+                    if (type != DECK_ACTION || size != 17) throw new IOException("unexpected control packet");
+                    long source = in.readLong(), request = in.readLong();
+                    int result = in.readUnsignedByte();
+                    if (result > 7) throw new IOException("invalid control reply");
+                    if (isCurrent(source)) ((DeckListener) listener).deckResult(this, request, result);
+                } else if (type == RESET && size >= 8 && size <= 520) {
                     long source = in.readLong();
                     if (source <= generation) throw new IOException("invalid source generation");
                     generation = source;

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreAudio
+import AudioToolbox
 
 struct MacLocalOutput {
     private var mutedDevice: AudioObjectID?
@@ -45,6 +46,18 @@ struct MacLocalOutput {
         return false
     }
 
+    func adjustVolume(up: Bool) -> Bool {
+        guard let device = defaultDevice else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr,
+              value.isFinite else { return false }
+        value = min(1, max(0, value + (up ? 0.0625 : -0.0625)))
+        return AudioObjectSetPropertyData(device, &address, 0, nil, size, &value) == noErr
+    }
+
     private func read(_ device: AudioObjectID) -> UInt32? {
         var address = muteAddress
         var value: UInt32 = 0
@@ -73,14 +86,19 @@ final class MacCastActions {
 
     func clear() { previous = nil }
 
-    static func shortcut(_ key: CGKeyCode, flags: CGEventFlags = []) -> Bool {
+    static func shortcut(_ key: CGKeyCode, flags: CGEventFlags = [], target: pid_t? = nil) -> Bool {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return false }
         down.flags = flags
         up.flags = flags
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        if let target {
+            down.postToPid(target)
+            up.postToPid(target)
+        } else {
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
         return true
     }
 
@@ -96,7 +114,7 @@ final class MacCastActions {
         } catch { return false }
     }
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var result: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
     }

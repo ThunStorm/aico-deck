@@ -82,7 +82,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private CastConnection session;
     private TouchControls touch;
     private Surface surface;
-    private String token;
+    private String token, deckHandoff, deckApp;
     private String reopenRequest;
     private final BroadcastReceiver reopenGrant = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -118,6 +118,18 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         sound = prefs.getBoolean("sound", true);
         volume = Math.max(0, Math.min(100, prefs.getInt("volume", 100)));
         inputMode = Math.max(0, Math.min(2, prefs.getInt("inputMode", TouchControls.DIRECT)));
+        Intent launch = getIntent();
+        if (state == null && launch.getComponent() != null &&
+            CastActivity.class.getName().equals(launch.getComponent().getClassName())) {
+            String handoff = launch.getStringExtra("deck-handoff"), bundle = launch.getStringExtra("deck-app");
+            if (handoff != null && handoff.matches("[a-f0-9]{32}") && DeckSettings.validBundle(bundle)) {
+                deckHandoff = handoff;
+                deckApp = bundle;
+                inputMode = new DeckSettings(this).loadProfile(bundle).input;
+            }
+        }
+        launch.removeExtra("deck-handoff");
+        launch.removeExtra("deck-app");
         pointerSpeed = readSpeed("pointerSpeed");
         wheelSpeed = readSpeed("wheelSpeed");
         reverseWheel = prefs.getBoolean("reverseWheel", false);
@@ -158,6 +170,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             startIfReady();
         });
         panel.addView(retry);
+        panel.addView(button("返回控制台", this::openDeck));
         panel.addView(button("退出投屏", this::finish));
         watchOnly = new TextView(this);
         watchOnly.setText("仅观看");
@@ -188,6 +201,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         // alias ignores all inputs and retains any already authorized session.
         String entry = intent.getComponent() == null ? "" : intent.getComponent().getClassName();
         if ((getPackageName() + ".UsbStart").equals(entry)) {
+            deckHandoff = deckApp = null;
             String next = intent.getStringExtra("token");
             intent.removeExtra("token");
             if (explicit) acceptToken(next);
@@ -264,6 +278,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void stopForLifecycle(int reason, String message) {
+        deckHandoff = null;
         awaitingUser = true;
         token = null;
         recoveries = 0;
@@ -354,6 +369,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         macButton = tool("Mac 操作", this::chooseMacAction);
         tool("诊断", () -> openDiagnostics());
         tool("工具设置", () -> chooseToolSettings());
+        tool("控制台", this::openDeck);
         tool("退出投屏", this::finish);
         adjustDone = button("完成画面调整", () -> {
             adjusting = false;
@@ -457,12 +473,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         updateMouseLock();
     }
 
+    private void openDeck() {
+        stopForLifecycle(1, "正在返回控制台");
+        if (deckApp == null) startActivity(new Intent()
+            .setClassName(this, getPackageName() + ".ControlDeck")
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
     private void chooseInput() {
         String[] modes = {"直接触控", "触控板", "虚拟鼠标"};
         menu(new AlertDialog.Builder(this).setTitle("鼠标模式")
             .setSingleChoiceItems(modes, inputMode, (dialog, index) -> {
                 inputMode = index;
-                prefs.edit().putInt("inputMode", index).apply();
+                if (deckApp == null) prefs.edit().putInt("inputMode", index).apply();
                 applyInputSettings();
                 dialog.dismiss();
                 setToolsOpen(false);
@@ -530,7 +554,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             mousePanel.addView(button("隐藏鼠标", () -> {
                 releaseInput();
                 inputMode = TouchControls.DIRECT;
-                prefs.edit().putInt("inputMode", inputMode).apply();
+                if (deckApp == null) prefs.edit().putInt("inputMode", inputMode).apply();
                 applyInputSettings();
                 updateInput();
             }));
@@ -1067,7 +1091,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         retry.setVisibility(View.GONE);
         firstFrameAt = 0;
         reopenRequest = token == null ? UUID.randomUUID().toString().replace("-", "") : null;
-        session = new CastConnection(this, surface, token, reopenRequest, sound, volume / 100f, new CastConnection.Listener() {
+        session = new CastConnection(this, surface, token, reopenRequest, sound, volume / 100f, deckHandoff, new CastConnection.Listener() {
             @Override public void waiting(CastConnection from, String reason) {
                 runOnUiThread(() -> {
                     if (session != from) return;
@@ -1097,6 +1121,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             @Override public void authenticated(CastConnection from) {
                 runOnUiThread(() -> {
                     if (session == from) {
+                        deckHandoff = null;
                         supported = from.hasReceiverControls();
                         applyInputSettings();
                         updateToolLabels();

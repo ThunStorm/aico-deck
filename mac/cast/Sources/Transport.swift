@@ -89,6 +89,7 @@ final class CastHost: @unchecked Sendable {
     private static let receiverControls: UInt16 = 0x0010
     private static let virtualInput: UInt16 = 0x0020
     private static let receiverFeatures: UInt16 = 0x0040
+    private static let deckCapability: UInt16 = 0x0080
     private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
@@ -108,6 +109,13 @@ final class CastHost: @unchecked Sendable {
     private var muxPort: String?
     private var ownedDevice: ADBDevice?
     private var authenticated = false
+    private var deck = false
+    private let autoLaunch: Bool
+    private var deckWasLast = false
+    private var promotedGeneration: UInt64?
+    private var handoff: (id: Data, source: CastSource, mode: VideoMode, expires: TimeInterval)?
+    private var deckRequest: UInt64?
+    private var lastDeckAction: TimeInterval = -.infinity
     private var failures = 0
     private var sentConfig = false
     private var negotiated: UInt16 = 0
@@ -135,15 +143,18 @@ final class CastHost: @unchecked Sendable {
     private let sourceSelected: (String, UInt64) -> Void
     private let qualitySelected: (CastQuality, UInt64) -> Void
     private let actionRequested: (UInt8, UInt64, UInt64) -> Void
+    private let deckRequested: (Data, UInt64, UInt64) -> Void
     let diagnostics: CastDiagnostics
 
-    init(adb: ADB, device: ADBDevice?, source: CastSource, mode: VideoMode, allowControl: Bool,
+    init(adb: ADB, device: ADBDevice?, source: CastSource?, mode: VideoMode, allowControl: Bool,
          update: @escaping (String) -> Void, failed: @escaping (Error, UInt64?) -> Void,
          peerChanged: @escaping (UInt64?, CastSource?, VideoMode) -> Void,
          diagnostics: CastDiagnostics, sourceRequest: @escaping (UInt64) -> Void,
          sourceSelected: @escaping (String, UInt64) -> Void,
          qualitySelected: @escaping (CastQuality, UInt64) -> Void = { _, _ in },
-         actionRequested: @escaping (UInt8, UInt64, UInt64) -> Void = { _, _, _ in }) {
+         actionRequested: @escaping (UInt8, UInt64, UInt64) -> Void = { _, _, _ in },
+         autoLaunch: Bool = true,
+         deckRequested: @escaping (Data, UInt64, UInt64) -> Void = { _, _, _ in }) {
         self.adb = adb
         selectedSerial = device?.serial
         self.source = source
@@ -157,7 +168,9 @@ final class CastHost: @unchecked Sendable {
         self.actionRequested = actionRequested
         self.allowControl = allowControl
         self.diagnostics = diagnostics
-        if allowControl { input = CastInput(source: source) }
+        self.autoLaunch = autoLaunch
+        self.deckRequested = deckRequested
+        if allowControl { input = source.flatMap(CastInput.init(source:)) }
     }
 
     func start() throws {
@@ -217,8 +230,8 @@ final class CastHost: @unchecked Sendable {
                 _ = try adb.reverse(device, ["--no-rebind", devicePort, target])
             }
             ownedDevice = device
-            guard launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch,
-                  let token = issueToken() else { return }
+            guard autoLaunch, launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch,
+                  let token = issueToken(automatic: true) else { return }
             nextLaunch = ProcessInfo.processInfo.systemUptime + 4
             let result = try adb.run(["-t", device.transport, "shell", "am", "start", "--activity-single-top", "-n",
                 "local.aicodeck.pro8.cast/.UsbStart", "--es", "token", token])
@@ -240,13 +253,14 @@ final class CastHost: @unchecked Sendable {
         launchedDevice = nil
         queue.sync {
             token = ""
+            handoff = nil
             if let client { disconnected(client) }
         }
     }
 
-    private func issueToken() -> String? {
+    private func issueToken(automatic: Bool = false) -> String? {
         queue.sync {
-            guard listener != nil, client == nil, !permissionsLost else { return nil }
+            guard listener != nil, client == nil, !permissionsLost, !(automatic && deckWasLast) else { return nil }
             token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             tokenDeadline = ProcessInfo.processInfo.systemUptime + 12
             return token
@@ -353,8 +367,32 @@ final class CastHost: @unchecked Sendable {
                         self.reject(candidate, reason: 1, legacy: false)
                         return
                     }
-                    self.negotiated = UInt16(capabilities) & (Self.capabilities | Self.receiverControls | Self.virtualInput | Self.receiverFeatures)
-                    self.activate(candidate)
+                    let base = Self.capabilities | Self.receiverControls | Self.virtualInput | Self.receiverFeatures
+                    let kind: UInt8 = size > 40 ? body[40] : 0
+                    guard size == 40 || (capabilities & UInt64(Self.deckCapability) != 0 &&
+                          ((kind == 1 && size == 41) || (kind == 2 && size == 73))) else {
+                        self.reject(candidate, reason: 2, legacy: false)
+                        return
+                    }
+                    if kind == 2 {
+                        guard let target = self.handoff, body.suffix(32) == target.id,
+                              target.expires > ProcessInfo.processInfo.systemUptime,
+                              CGPreflightScreenCaptureAccess() else {
+                            self.reject(candidate, reason: 3, legacy: false)
+                            return
+                        }
+                        self.source = target.source
+                        self.mode = target.mode
+                    }
+                    guard kind != 0 || self.source != nil else {
+                        self.reject(candidate, reason: 4, legacy: false)
+                        return
+                    }
+                    self.handoff = nil
+                    self.deck = kind == 1
+                    self.deckWasLast = self.deck
+                    self.negotiated = UInt16(capabilities) & (kind == 0 ? base : base | Self.deckCapability)
+                    self.activate(candidate, promoted: kind == 2)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
                 } else if type == 13, readWord(body, 0) == self.epoch, (1...3).contains(body[8]) {
@@ -363,7 +401,7 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 {
+                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 || type == 23 {
                     self.receiveControl(type, body: body)
                 } else {
                     self.disconnected(candidate)
@@ -375,7 +413,11 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func accepts(_ type: UInt8, size: Int) -> Bool {
-        if !authenticated { return (type == 1 && (size == 36 || size == 40)) || (type == 12 && size == 32) }
+        if !authenticated { return (type == 1 && [36, 40, 41, 73].contains(size)) || (type == 12 && size == 32) }
+        if deck {
+            return (type == 6 && size == 8) || (type == 13 && size == 9) ||
+                (type == 23 && (25...172).contains(size))
+        }
         switch type {
         case 6: return size == 8
         case 7: return size == 33
@@ -406,7 +448,7 @@ final class CastHost: @unchecked Sendable {
         return mode
     }
 
-    private func activate(_ candidate: NWConnection) {
+    private func activate(_ candidate: NWConnection, promoted: Bool) {
         token = ""
         failures = 0
         authenticated = true
@@ -414,16 +456,18 @@ final class CastHost: @unchecked Sendable {
             receiverWatch = false
             input = allowControl ? source.flatMap(CastInput.init(source:)) : nil
         }
+        input = !deck && allowControl && !receiverWatch && AXIsProcessTrusted() ? source.flatMap(CastInput.init(source:)) : nil
         epoch = UInt64.random(in: 1...UInt64.max)
         generation += 1
+        promotedGeneration = promoted ? generation : nil
         statsAt = 0
         lastPong = ProcessInfo.processInfo.systemUptime
         lastSequence = 0
         _ = diagnostics.takeTransportSample()
         diagnostics.record("connected")
         _ = send(packet(2, be(Self.version) + be(negotiated) + be(epoch) + be(generation)), to: candidate)
-        peerChanged(generation, source, effectiveMode)
-        status(input == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
+        peerChanged(generation, deck ? nil : source, effectiveMode)
+        status(deck ? "已连接 · Control Deck" : input == nil ? "已连接 · 仅观看" : "已连接 · 可触控")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self, weak candidate] in
@@ -433,8 +477,8 @@ final class CastHost: @unchecked Sendable {
                 self.disconnected(candidate)
                 return
             }
-            if (self.source?.requiresScreenPermission == true && !CGPreflightScreenCaptureAccess()) ||
-                (self.input != nil && !AXIsProcessTrusted()) {
+            if !self.deck && ((self.source?.requiresScreenPermission == true && !CGPreflightScreenCaptureAccess()) ||
+                (self.input != nil && !AXIsProcessTrusted())) {
                 self.permissionsLost = true
                 self.diagnostics.record("permission_revoked", ["drag_active": self.input?.dragActive == true ? 1 : 0])
                 self.disconnected(candidate)
@@ -459,6 +503,20 @@ final class CastHost: @unchecked Sendable {
         guard !confirmingPower else { return }
         let data = Data(body.dropFirst(24))
         switch type {
+        case 23:
+            guard !receiverWatch else {
+                replyDeck(1, generation: generation, sequence: sequence)
+                return
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard deckRequest == nil, now - lastDeckAction >= 0.15 else {
+                replyDeck(7, generation: generation, sequence: sequence)
+                return
+            }
+            lastDeckAction = now
+            handoff = nil
+            deckRequest = sequence
+            deckRequested(data, generation, sequence)
         case 7:
             let maximum: UInt8 = negotiated & Self.virtualInput != 0 ? 16 : 7
             guard sentConfig, !selectingSource, (1...maximum).contains(data[0]) else { return }
@@ -571,6 +629,35 @@ final class CastHost: @unchecked Sendable {
         queue.sync { authenticated && generation == expected }
     }
 
+    func isDeckSession(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected && deck }
+    }
+
+    func isPromotedCast(_ expected: UInt64) -> Bool {
+        queue.sync { authenticated && generation == expected && promotedGeneration == expected }
+    }
+
+    func acceptsDeckAction(generation: UInt64, sequence: UInt64) -> Bool {
+        queue.sync { authenticated && deck && self.generation == generation && deckRequest == sequence }
+    }
+
+    func finishDeckAction(_ result: UInt8, generation: UInt64, sequence: UInt64,
+                          prepared: (Data, CastSource, VideoMode)? = nil) {
+        queue.async {
+            guard self.authenticated, self.deck, self.generation == generation, self.deckRequest == sequence else { return }
+            self.deckRequest = nil
+            if let (id, source, mode) = prepared {
+                self.handoff = (id, source, mode, ProcessInfo.processInfo.systemUptime + 15)
+            }
+            self.replyDeck(result, generation: generation, sequence: sequence)
+        }
+    }
+
+    private func replyDeck(_ status: UInt8, generation: UInt64, sequence: UInt64) {
+        guard let client else { return }
+        _ = send(packet(23, be(generation) + be(sequence) + Data([status])), to: client)
+    }
+
     func allowsInput(_ expected: UInt64) -> Bool {
         queue.sync { authenticated && generation == expected && input != nil }
     }
@@ -594,6 +681,9 @@ final class CastHost: @unchecked Sendable {
             peerChanged(nil, source, mode)
         }
         input?.endSession()
+        input = nil
+        deck = false
+        deckRequest = nil
         heartbeat?.cancel()
         heartbeat = nil
         client = nil
@@ -698,8 +788,8 @@ final class CastHost: @unchecked Sendable {
         self.source = source
         self.mode = mode
         self.allowControl = allowControl
-        input = allowControl && !receiverWatch ? source.flatMap(CastInput.init(source:)) : nil
-        guard let client, authenticated else { return }
+        input = !deck && allowControl && !receiverWatch && AXIsProcessTrusted() ? source.flatMap(CastInput.init(source:)) : nil
+        guard let client, authenticated, !deck else { return }
         generation += 1
         _ = diagnostics.takeTransportSample()
         readyToStream = false

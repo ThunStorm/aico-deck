@@ -15,6 +15,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var host: CastHost?
     private var stream: CastStream?
     private var captureTask: Task<Void, Never>?
+    private var retiringCaptures = 0
     private var operation: Task<Void, Never>?
     private var operationID = UUID()
     private var extensionTimeout: Task<Void, Never>?
@@ -93,8 +94,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         if CGPreflightScreenCaptureAccess() {
             startAutomatic()
         } else {
-            message = "首次使用需允许屏幕录制"
-            rebuild()
+            startControlDeck()
         }
     }
 
@@ -104,7 +104,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
         if let current { add("正在投送 · " + current.description, nil) }
         menu.addItem(.separator())
         if host != nil || working { add("停止投屏和自动连接", #selector(stopFromMenu)) }
-        else { add("开始自动连接", #selector(startAutomatic)) }
+        else {
+            add("开始自动连接", #selector(startAutomatic))
+            add("仅连接 Control Deck", #selector(startControlDeck))
+        }
         if !working {
             add("镜像 Mac 显示器…", #selector(chooseDisplay))
             add("启用独立扩展屏", #selector(chooseExtension))
@@ -150,10 +153,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     @objc private func toggleControl() {
         wantsControl.toggle()
-        if let current, host != nil {
+        if let host {
             let allowed = canControl(prompt: true)
-            host?.select(current, mode: VideoMode(size: current.size, quality: quality),
-                         allowControl: allowed, reason: "正在应用触控设置…")
+            host.select(current, mode: VideoMode(size: current?.size ?? .zero, quality: quality),
+                        allowControl: allowed, reason: "正在应用触控设置…")
         }
         rebuild()
     }
@@ -530,7 +533,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
         rebuild()
     }
 
-    private func begin(_ source: CastSource) {
+    @objc private func startControlDeck() {
+        guard host == nil, !working else { return }
+        begin(nil)
+    }
+
+    private func begin(_ source: CastSource?) {
         guard let adb = ADB.locate() else {
             stop("找不到 adb")
             if qaMode != nil { testFailure(CastError("找不到 adb")) }
@@ -556,8 +564,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
                     selected = devices.first
                 }
                 current = source
-                if let displayID = source.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
-                let defaultMode = VideoMode(size: source.size, quality: quality)
+                if let displayID = source?.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
+                let defaultMode = VideoMode(size: source?.size ?? .zero, quality: quality)
                 #if CAST_QA
                 let mode = testProfile ?? defaultMode
                 if qaMode == "pattern" {
@@ -568,7 +576,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 #endif
                 let host = CastHost(adb: adb, device: selected, source: source,
                     mode: mode,
-                    allowControl: qaMode != "pattern" && canControl(prompt: true),
+                    allowControl: qaMode != "pattern" && canControl(prompt: source != nil),
                     update: { [weak self] status in
                         DispatchQueue.main.async {
                             guard let self, self.operationID == id else { return }
@@ -606,11 +614,19 @@ final class CastApp: NSObject, NSApplicationDelegate {
                         DispatchQueue.main.async {
                             self?.receiverAction(action, id: id, generation: generation, sequence: sequence)
                         }
+                    }, autoLaunch: source != nil,
+                    deckRequested: { [weak self] data, generation, sequence in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id, let host = self.host else { return }
+                            Task {
+                                await self.runDeckAction(data, generation: generation, sequence: sequence, host: host)
+                            }
+                        }
                     })
                 self.host = host
                 try host.start()
                 working = false
-                message = "Aico Deck 投屏已就绪，等待 Pro 8"
+                message = source == nil ? "在 Pro 8 打开 Mac 应用直达" : "Aico Deck 投屏已就绪，等待 Pro 8"
                 rebuild()
                 if qaMode != nil {
                     print("TEST_READY")
@@ -629,10 +645,18 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func retireStream() {
+        guard let capture = stream else { return }
+        stream = nil
+        retiringCaptures += 1
+        capture.stop { [weak self] in
+            DispatchQueue.main.async { self?.retiringCaptures -= 1 }
+        }
+    }
+
     private func peerChanged(_ generation: UInt64?, source: CastSource?, mode: VideoMode, operation id: UUID) {
         captureTask?.cancel()
-        stream?.stop()
-        stream = nil
+        retireStream()
         sourceWatch?.cancel()
         extensionTimeout?.cancel()
         if generation == nil {
@@ -650,7 +674,18 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 startAutomatic()
             }
         }
-        guard let generation, let source, let host else { return }
+        guard let generation, let host, host.isCurrent(generation) else { return }
+        if host.isDeckSession(generation) {
+            if virtualID != nil { install(nil, reason: "已释放独立扩展屏") }
+            return
+        }
+        guard let source else { return }
+        if host.isPromotedCast(generation) {
+            current = source
+            quality = mode.quality
+            if let virtualID, source.displayID != virtualID { releaseExtension() }
+            if let displayID = source.displayID { lastMirrorDisplayID = displayID }
+        }
         let capture = CastStream(source: source, mode: mode, host: host, generation: generation)
         stream = capture
         rebuild()
@@ -664,6 +699,46 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
         if case .window(let window) = source {
             sourceWatch = Task { await watchWindow(window, capture: capture) }
+        }
+    }
+
+    private func runDeckAction(_ data: Data, generation: UInt64, sequence: UInt64, host: CastHost) async {
+        let isCurrent = { self.host === host && host.acceptsDeckAction(generation: generation, sequence: sequence) }
+        guard isCurrent() else { return }
+        let reply: (UInt8, (Data, CastSource, VideoMode)?) -> Void = { status, prepared in
+            host.finishDeckAction(status, generation: generation, sequence: sequence, prepared: prepared)
+        }
+        guard let action = DeckAction(data) else { reply(4, nil); return }
+        for _ in 0..<15 where retiringCaptures > 0 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard isCurrent() else { return }
+        }
+        guard retiringCaptures == 0 else { reply(7, nil); return }
+        guard wantsControl, AXIsProcessTrusted() else { reply(1, nil); return }
+        switch action {
+        case .volume(let up):
+            reply(localOutput.adjustVolume(up: up) ? 0 : 2, nil)
+        case .launch(let bundle):
+            reply(await DeckAction.launch(bundle) == nil ? 2 : 0, nil)
+        case .locate(let bundle):
+            reply(DeckAction.locate(bundle) ? 0 : 3, nil)
+        case .shortcut(let bundle, let key, let modifiers):
+            reply(DeckAction.shortcut(bundle, key: key, modifiers: modifiers) ? 0 : 6, nil)
+        case .cast(let bundle, let display, let quality, let nonce):
+            guard CGPreflightScreenCaptureAccess() else { reply(5, nil); return }
+            guard let app = await DeckAction.launch(bundle) else { reply(2, nil); return }
+            for _ in 0..<12 {
+                guard isCurrent(), wantsControl, AXIsProcessTrusted() else { reply(1, nil); return }
+                guard CGPreflightScreenCaptureAccess() else { reply(5, nil); return }
+                if let content = try? await shareable(),
+                   let source = DeckAction.source(content, app: app, display: display, excluding: virtualID),
+                   isCurrent(), wantsControl, AXIsProcessTrusted() {
+                    reply(0, (nonce, source, VideoMode(size: source.size, quality: quality)))
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            reply(3, nil)
         }
     }
 
@@ -789,8 +864,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         windowFallback = nil
         captureTask?.cancel()
         captureTask = nil
-        stream?.stop()
-        stream = nil
+        retireStream()
         host?.stop()
         host = nil
         localOutput.restore()

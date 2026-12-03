@@ -43,6 +43,11 @@ host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), d
             host.select(.pattern, mode: VideoMode(size: CGSize(width: 1280, height: 800), quality: quality),
                         allowControl: false, reason: "quality")
         }
+    }, deckRequested: { data, generation, sequence in
+        DispatchQueue.main.async {
+            let status: UInt8 = DeckAction(data) == nil ? 4 : 1
+            host.finishDeckAction(status, generation: generation, sequence: sequence)
+        }
     })
 try host.start()
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
@@ -138,7 +143,8 @@ def run(root):
     fake.chmod(0o700)
     (root / "devices").write_text("fixture:1 extra:2")
     subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(root / "main.swift"),
-                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift"]],
+                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift",
+                                                       "DeckAction.swift", "MacCastActions.swift"]],
                     "-o", str(root / "host")], check=True)
     host = subprocess.Popen([str(root / "host"), str(root)])
     try:
@@ -307,6 +313,60 @@ def run(root):
             while peer.recv(65536):
                 pass
 
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x008f, 2) + b"0" * 32)
+            assert read(peer) == (3, b"\x03"), "cast handoff without a prepared target"
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x000f, 1))
+            assert read(peer) == (3, b"\x02"), "control kind must negotiate its capability"
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x008f, 1))
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 0x008f)
+            for index, (request, expected) in enumerate([
+                (b"\x01com.apple.finder", 1), (b"\x02com.apple.finder", 1),
+                (b"\x03\x00\x01com.apple.finder", 1), (b"\x04\x01", 1),
+                (b"\x05\x00\x03" + b"1" * 32 + b"com.apple.finder", 1),
+                (b"\x01/bin/sh", 4), (b"\x03\xff\x01com.apple.finder", 4),
+                (b"\x03\x00\x10com.apple.finder", 4), (b"\x04\x02", 4),
+                (b"\x05\x01\x04" + b"1" * 32 + b"com.apple.finder", 4),
+                (b"\x99/bin/sh", 4),
+            ], 1):
+                time.sleep(0.17)
+                write(peer, 23, control(epoch, generation - 1, index) + request)
+                write(peer, 23, control(epoch, generation, index) + request)
+                while True:
+                    packet, body = read(peer)
+                    if packet == 6:
+                        write(peer, 6, struct.pack(">Q", epoch))
+                        continue
+                    assert packet == 23 and body == struct.pack(">QQB", generation, index, expected)
+                    break
+                write(peer, 23, control(epoch, generation, index) + request)
+            write(peer, 7, control(epoch, generation, 12) + b"0" * 9)
+            while True:
+                try:
+                    assert read(peer)[0] == 6, "control socket must never contain media"
+                except (EOFError, ConnectionResetError):
+                    break
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HH", 1, 0x008f))
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 15)
+            wait_frame(peer, epoch, 4)
+            write(peer, 23, control(epoch, generation, 1) + b"\x04\x01")
+            try:
+                while peer.recv(65536):
+                    pass
+            except ConnectionResetError:
+                pass
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == 30
@@ -317,7 +377,7 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
-        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions and diagnostics checks")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions, diagnostics and Phase 5 control isolation checks")
     finally:
         host.terminate()
         host.wait(timeout=5)
