@@ -198,4 +198,4 @@ Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pr
 
 ### 2026-12-03 · Cast Phase 7 实验及最终验收
 
-已审计 Phase 6 本地集成 `7d8a85f`、最终产品代码 `b0a4074`、固定签名包与 X08A 回拉，从实际集成提交建立 `codex/cast-phase-7` 和独立工作树 `aico-deck-cast-p7`。以原 0.7.0/13 双端做正式链路回归，实验在隔离产物运行。X08A 60 FPS 两档均断流，保留 20/30 FPS。AOA 读到协议 2，继续使用 USB ADB。独立音箱取得 USB PCM 到 AudioTrack 及退出释放的隔离验证，多指验证了现有输入取消和释放。麦克风、Mac 睡眠与 LX04 按各自现场条件验收。新增 T19 单音源声光取证页。逐项实测、包体、长稳及手测顺序见 [Phase 7 结果](acceptance/pro8-cast-next-phase-7-results.md)。发布继续以原 P0 验收与用户批准为准。
+已审计 Phase 6 本地集成 `7d8a85f`、最终产品代码 `b0a4074`、固定签名包与 X08A 回拉，从实际集成提交建立 `codex/cast-phase-7` 和独立工作树 `aico-deck-cast-p7`。以原 0.7.0/13 双端做正式链路回归，实验在隔离产物运行。X08A 60 FPS 两档均断流，保留 20/30 FPS。AOA 读到协议 2，继续使用 USB ADB。独立音箱取得 USB PCM 到 AudioTrack 及退出释放的隔离验证，多指验证了现有输入取消和释放。麦克风、Mac 睡眠与 LX04 按各自现场条件验收。新增 T19 单音源声光取证页。用户确认两小时长稳通过，本轮实测保留 2,880.68 秒与 49 个同一 USB 会话的呈现样本。最终三轮有效标准档实显 30.00 FPS，另有合成源冷启后四次断开样本；X08A 有声休眠按系统事件计时最慢 0.479 秒释放，唤醒后保持停止。逐项实测、冷启与静态交互偏差、包体见 [Phase 7 结果](acceptance/pro8-cast-next-phase-7-results.md)。当前能力、自动化入口和现场步骤见 [自测手册](acceptance/pro8-cast-next-field-check.md) 与 [记录模板](acceptance/pro8-cast-next-field-record.md)。发布继续以原 P0 验收与用户批准为准。
