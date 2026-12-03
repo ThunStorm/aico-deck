@@ -449,6 +449,7 @@ def run(root):
             kind, body = read(peer)
             _, _, epoch, generation = struct.unpack(">HHQQ", body)
             assert kind == 2
+            prefix = struct.pack(">Q", generation)
             productivity(25, 7, struct.pack(">BHH", 0, 80, 24))
             assert wait_frame(peer, epoch, 25) == struct.pack(">QB", generation, 0)
             productivity(25, 8, b"\x03")
@@ -456,6 +457,17 @@ def run(root):
             while (reply := wait_frame(peer, epoch, 25))[8] == 1:
                 pass
             assert reply == struct.pack(">QB", generation, 4)
+            productivity(25, 9, struct.pack(">BHH", 0, 80, 24))
+            assert wait_frame(peer, epoch, 25) == struct.pack(">QB", generation, 0)
+            terminal_until(b"aico$ ")
+            productivity(25, 10, b"\x01sleep 60 & echo EXIT_CHILD:$!\r")
+            output = terminal_until(b"aico$ ")
+            child = int(re.search(rb"EXIT_CHILD:(\d+)", output)[1])
+            productivity(25, 11, b"\x01exit\r")
+            while (reply := wait_frame(peer, epoch, 25))[8] == 1:
+                pass
+            assert reply == struct.pack(">QB", generation, 4)
+            poll(lambda: subprocess.run(["kill", "-0", str(child)], capture_output=True).returncode != 0)
 
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)

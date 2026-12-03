@@ -42,6 +42,7 @@ final class CastTerminal {
     private let master: Int32
     private let pid: pid_t
     private let timer: DispatchSourceTimer
+    private var exitDeadline: TimeInterval?
 
     init?(columns: UInt16, rows: UInt16, queue: DispatchQueue, readable: @escaping () -> Void) {
         var fd: Int32 = -1
@@ -69,9 +70,13 @@ final class CastTerminal {
     }
 
     func read() -> Data? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if exitDeadline == nil && cast_pty_exited(pid) != 0 { exitDeadline = now + 0.5 }
+        if let exitDeadline, exitDeadline <= now { return nil }
         var bytes = Data(count: 4096)
         let length = bytes.withUnsafeMutableBytes { Darwin.read(master, $0.baseAddress, $0.count) }
-        if length < 0 && (errno == EAGAIN || errno == EINTR) { return Data() }
+        if length < 0 && errno == EINTR { return Data() }
+        if length < 0 && errno == EAGAIN { return exitDeadline == nil ? Data() : nil }
         guard length > 0 else { return nil }
         bytes.removeSubrange(length..<bytes.count)
         return bytes

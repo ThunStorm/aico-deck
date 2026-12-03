@@ -15,6 +15,11 @@ int cast_pty_resize(int master, unsigned short columns, unsigned short rows) {
     return ioctl(master, TIOCSWINSZ, &size);
 }
 
+int cast_pty_exited(pid_t pid) {
+    siginfo_t info = { 0 };
+    return waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == pid;
+}
+
 void cast_pty_stop(pid_t pid, int master) {
     // Keep the session leader unreaped while addressing its session and group.
     kill(-pid, SIGSTOP);
