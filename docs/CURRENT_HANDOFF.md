@@ -2,6 +2,21 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## Cast Phase 总览 · 2026-12-03
+
+| Phase | 工作内容 | 当前进度 |
+|---|---|---|
+| 0 | 新版回归、设备与性能基线 | 完成 |
+| 1 | 会话治理、重连、输入释放、诊断与协议冻结 | 完成并集成 |
+| 2 | 操作中心、画面视口、来源/画质/音频控制 | 完成并集成 |
+| 3 | 虚拟触控、鼠标、键盘、输入法与剪贴板 | 完成并集成；现场验收余项转最终清单 |
+| 4 | 来源、画质、音频、窗口操作与稳定性 | 完成并集成；实体扩展屏等现场余项待验 |
+| 5 | Control Deck、快捷控制与 Launcher 入口 | 实现及真机测试完成；已集成，人工验收余项转 Phase 7 |
+| 6 | Agent 状态、工作空间与受控终端 | 候选 0.7.0/13 已实现并测试；待用户验收及集成 |
+| 7 | AOA/帧率实验与跨阶段最终验收 | 待执行；承接前序现场余项及 Phase 5/6 人工验收 |
+
+Phase 5/6 证据、限制和当前门禁分别见[Phase 5 结果](acceptance/pro8-cast-next-phase-5-results.md)、[Phase 6 结果](acceptance/pro8-cast-next-phase-6-results.md)及[最终验收清单](acceptance/pro8-cast-next-acceptance.md#最终验收清单)。
+
 ## 2026-12-03 · Phase 5 Control Deck 候选 0.6.0/12
 
 已核验 Phase 4 双端源码、签名、X08A 回拉及已批准的门禁决定，从实际集成 `237b434` 建立 `codex/cast-phase-5` 与 `aico-deck-cast-p5`。双端实现 `9f356ef`，最终 Mac 发行至 `7a78ed4`。Launcher 通过已有应用列表和固定项打开原生 Control Deck。真机确认 USB 纯控制、按应用记录来源/画质/输入、可编辑快捷键、Mac 应用启动/定位与音量、全屏投屏和返回释放。设备在装同签名 APK 回拉一致，Mac 运行入口仍为主工作树 `Build/Aico Deck Cast.app`。APK 65,963 B，Mac ZIP 228,101 B。同机三轮标准档两版实显中位数均为 30.00 FPS，Android PSS 从 27.41 降至 26.16 MiB。[Phase 5 实施与验收](acceptance/pro8-cast-next-phase-5-results.md)
