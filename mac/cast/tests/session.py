@@ -367,6 +367,29 @@ def run(root):
             except ConnectionResetError:
                 pass
 
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HH", 1, 31))
+            kind, body = read(peer)
+            _, _, epoch, generation = struct.unpack(">HHQQ", body)
+            assert kind == 2
+            wait_frame(peer, epoch, 4)
+            write(peer, 15, control(epoch, generation, 1) + b"\x01")
+            assert wait_frame(peer, epoch, 4)[12] & 4 != 0
+            write(peer, 13, struct.pack(">QB", epoch, 1))
+            while peer.recv(65536):
+                pass
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x008f, 1))
+            kind, body = read(peer)
+            _, _, epoch, generation = struct.unpack(">HHQQ", body)
+            assert kind == 2
+            write(peer, 23, control(epoch, generation, 1) + b"\x99")
+            assert wait_frame(peer, epoch, 23) == struct.pack(">QQB", generation, 1, 1)
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == 30

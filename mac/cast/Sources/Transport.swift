@@ -452,10 +452,7 @@ final class CastHost: @unchecked Sendable {
         token = ""
         failures = 0
         authenticated = true
-        if negotiated & Self.receiverControls == 0, receiverWatch {
-            receiverWatch = false
-            input = allowControl ? source.flatMap(CastInput.init(source:)) : nil
-        }
+        if !deck, negotiated & Self.receiverControls == 0 { receiverWatch = false }
         input = !deck && allowControl && !receiverWatch && AXIsProcessTrusted() ? source.flatMap(CastInput.init(source:)) : nil
         epoch = UInt64.random(in: 1...UInt64.max)
         generation += 1
