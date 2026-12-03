@@ -194,3 +194,8 @@ Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pr
 ### 2026-12-03 · Phase 6 本地集成与 Phase 7 接续
 
 用户批准将 Phase 6 集成本地 `dev/deck`，并取消 Phase 7 启动门禁。集成使用经过验证的 `b0a4074` 双端代码及后续验收文档。T24 逐任务状态、T26 正式 App 的 Mac 本机授权移至[最终验收清单](acceptance/pro8-cast-next-acceptance.md#phase-6-转入最终验收的待办)。后续从本地集成提交建立 Phase 7 独立 Worktree。
+
+
+### 2026-12-03 · Cast Phase 7 实验及最终验收
+
+已审计 Phase 6 本地集成 `7d8a85f`、最终产品代码 `b0a4074`、固定签名包与 X08A 回拉，从实际集成提交建立 `codex/cast-phase-7` 和独立工作树 `aico-deck-cast-p7`。以原 0.7.0/13 双端做正式链路回归，实验在隔离产物运行。X08A 60 FPS 两档均断流，保留 20/30 FPS。AOA 读到协议 2，继续使用 USB ADB。独立音箱取得 USB PCM 到 AudioTrack 及退出释放的隔离验证，多指验证了现有输入取消和释放。麦克风、Mac 睡眠与 LX04 按各自现场条件验收。新增 T19 单音源声光取证页。逐项实测、包体、长稳及手测顺序见 [Phase 7 结果](acceptance/pro8-cast-next-phase-7-results.md)。发布继续以原 P0 验收与用户批准为准。

@@ -46,6 +46,7 @@
   <header>
     <button id="video" type="button" aria-pressed="true">画面延迟</button>
     <button id="touch" type="button" aria-pressed="false">触控延迟</button>
+    <button id="sync" type="button" aria-pressed="false">音画偏移</button>
   </header>
   <button id="target" type="button">
     <span id="number">0000</span>
@@ -54,12 +55,84 @@
   <script>
     const video = document.getElementById('video');
     const touch = document.getElementById('touch');
+    const sync = document.getElementById('sync');
     const target = document.getElementById('target');
     const number = document.getElementById('number');
     const instruction = document.getElementById('instruction');
     let timer;
     let count = 0;
     let touching = false;
+    let audio;
+    let animation;
+    let pulse;
+
+    function stop() {
+      clearInterval(timer);
+      cancelAnimationFrame(animation);
+      if (pulse) pulse.disconnect();
+      pulse = null;
+      if (audio) audio.close();
+      audio = null;
+      sync.textContent = '音画偏移';
+      sync.setAttribute('aria-pressed', 'false');
+    }
+
+    async function startSync() {
+      stop();
+      touching = false;
+      count = 0;
+      show(count);
+      video.setAttribute('aria-pressed', 'false');
+      touch.setAttribute('aria-pressed', 'false');
+      instruction.textContent = '只录 Pro 8 出声和闪光';
+      sync.textContent = '停止声光';
+      sync.setAttribute('aria-pressed', 'true');
+      const context = new AudioContext();
+      audio = context;
+      try {
+        await context.resume();
+      } catch {
+        if (audio === context) {
+          stop();
+          instruction.textContent = '音频未启动，请再点一次音画偏移';
+        }
+        return;
+      }
+      if (audio !== context) return;
+
+      let next = context.currentTime + 1;
+      let flashUntil = 0;
+      let scheduled = false;
+      function tick() {
+        const now = context.currentTime;
+        if (!scheduled && now >= next - 0.15) {
+          // Leave enough lead time after a stalled frame to schedule a new pulse.
+          if (now > next - 0.03) next = now + 0.12;
+          const oscillator = context.createOscillator();
+          const gain = context.createGain();
+          oscillator.frequency.value = 1800;
+          gain.gain.setValueAtTime(0, next);
+          gain.gain.linearRampToValueAtTime(0.14, next + 0.004);
+          gain.gain.setValueAtTime(0.14, next + 0.045);
+          gain.gain.linearRampToValueAtTime(0, next + 0.05);
+          oscillator.connect(gain).connect(context.destination);
+          oscillator.start(next);
+          oscillator.stop(next + 0.05);
+          oscillator.onended = () => gain.disconnect();
+          pulse = gain;
+          scheduled = true;
+        }
+        if (scheduled && now >= next) {
+          number.textContent = String(++count).padStart(4, '0');
+          flashUntil = next + 0.15;
+          next += 1.2;
+          scheduled = false;
+        }
+        target.classList.toggle('light', now < flashUntil);
+        animation = requestAnimationFrame(tick);
+      }
+      animation = requestAnimationFrame(tick);
+    }
 
     function show(value) {
       number.textContent = String(value).padStart(4, '0');
@@ -67,7 +140,7 @@
     }
 
     function select(touchMode) {
-      clearInterval(timer);
+      stop();
       touching = touchMode;
       count = 0;
       show(count);
@@ -91,6 +164,13 @@
 
     video.addEventListener('click', () => select(false));
     touch.addEventListener('click', () => select(true));
+    sync.addEventListener('click', () => {
+      if (audio) select(false);
+      else startSync();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && audio) select(false);
+    });
     target.addEventListener('pointerdown', event => {
       if (event.isPrimary && event.button === 0) respond();
     });
