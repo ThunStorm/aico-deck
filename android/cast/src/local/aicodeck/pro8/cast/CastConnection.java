@@ -36,6 +36,7 @@ final class CastConnection {
 
     interface DeckListener extends Listener {
         void deckResult(CastConnection from, long request, int status);
+        void productivity(CastConnection from, int type, byte[] body);
         default void waiting(CastConnection from, String reason) {}
         default void sources(CastConnection from, long generation, String payload) {}
         default void textResult(CastConnection from, long generation, long request, boolean sent) {}
@@ -50,9 +51,10 @@ final class CastConnection {
     private static final int HELLO = 1, OK = 2, REJECT = 3, CONFIG = 4, FRAME = 5,
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
         STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19, ACTION = 21, CONGESTION = 22, DECK_ACTION = 23;
+    static final int AGENT = 24, TERMINAL = 25;
     static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
     private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
-    private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040, DECK = 0x0080;
+    private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040, DECK = 0x0080, PRODUCTIVITY = 0x0100;
     static final int CLIPBOARD_OFF = 0, CLIPBOARD_ON = 1, CLIPBOARD_PUSH = 2, CLIPBOARD_PULL = 3;
     static final int TEXT_LIMIT = 64 * 1024;
     private static final String INCOMPATIBLE = "请使用配套版本的 Mac 投屏应用";
@@ -68,7 +70,7 @@ final class CastConnection {
     private volatile ArrayBlockingQueue<byte[]> touches;
     private volatile long epoch, generation;
     private long sequence;
-    private volatile boolean receiverControls, virtualInput, receiverFeatures;
+    private volatile boolean receiverControls, virtualInput, receiverFeatures, productivity;
     private volatile int[] hostSample, receiverSample;
     private volatile boolean sound;
     private float volume;
@@ -150,6 +152,14 @@ final class CastConnection {
         if (!(listener instanceof DeckListener) || epoch == 0 || closed || action.length > 148) return 0;
         send(control(DECK_ACTION, action.length, generation).put(action).array());
         return sequence;
+    }
+
+    boolean hasProductivity() { return productivity; }
+
+    void productivity(int type, byte[] body) {
+        if (productivity && isCurrent(generation) && body.length > 0 && body.length <= 4097) {
+            send(control(type, body.length, generation).put(body).array());
+        }
     }
 
     void requestSources() { send(control(SOURCES, 0, generation).array()); }
@@ -253,7 +263,7 @@ final class CastConnection {
         boolean deck = listener instanceof DeckListener;
         int kind = deck ? 1 : handoff == null ? 0 : 2;
         int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES;
-        int offered = kind == 0 ? base : base | DECK;
+        int offered = kind == 0 ? base : base | DECK | (deck ? PRODUCTIVITY : 0);
         ByteBuffer hello = ByteBuffer.allocate(kind == 0 ? 40 : kind == 1 ? 41 : 73)
             .put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
             .putShort((short) VERSION).putShort((short) offered);
@@ -280,6 +290,7 @@ final class CastConnection {
         receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
         virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
         receiverFeatures = (capabilities & RECEIVER_FEATURES) != 0;
+        productivity = (capabilities & PRODUCTIVITY) != 0;
         epoch = in.readLong();
         generation = in.readLong();
         if (epoch == 0 || generation <= 0) throw new Incompatible();
@@ -324,11 +335,24 @@ final class CastConnection {
                     continue;
                 }
                 if (deck) {
-                    if (type != DECK_ACTION || size != 17) throw new IOException("unexpected control packet");
-                    long source = in.readLong(), request = in.readLong();
-                    int result = in.readUnsignedByte();
-                    if (result > 7) throw new IOException("invalid control reply");
-                    if (isCurrent(source)) ((DeckListener) listener).deckResult(this, request, result);
+                    DeckListener deckListener = (DeckListener) listener;
+                    if (type == DECK_ACTION && size == 17) {
+                        long source = in.readLong(), request = in.readLong();
+                        int result = in.readUnsignedByte();
+                        if (result > 7) throw new IOException("invalid control reply");
+                        if (isCurrent(source)) deckListener.deckResult(this, request, result);
+                    } else if (productivity && ((type == AGENT && (size == 9 || size == 21)) ||
+                               (type == TERMINAL && size >= 9 && size <= 4105))) {
+                        long source = in.readLong();
+                        byte[] body = new byte[size - 8];
+                        in.readFully(body);
+                        int status = body[0] & 255;
+                        if (type == AGENT ? status > 2 || (status == 0) != (size == 21)
+                                          : status > 4 || (status == 1) != (size > 9)) {
+                            throw new IOException("invalid productivity reply");
+                        }
+                        if (isCurrent(source)) deckListener.productivity(this, type, body);
+                    } else throw new IOException("unexpected control packet");
                 } else if (type == RESET && size >= 8 && size <= 520) {
                     long source = in.readLong();
                     if (source <= generation) throw new IOException("invalid source generation");

@@ -236,6 +236,74 @@ final class MacCastActions {
         return true
     }
 
+    private struct LayoutWindow: Codable {
+        let bundle: String
+        let role: String
+        let subrole: String
+        let frame: CGRect
+    }
+
+    private static let workspaceKey = "cast.workspace.v1"
+
+    private static func layoutWindow(_ app: NSRunningApplication, role: String, subrole: String) -> AXUIElement? {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.15)
+        guard let windows = attribute(element, kAXWindowsAttribute) as? [AXUIElement],
+              windows.count <= 16 else { return nil }
+        let matching = windows.filter {
+            AXUIElementSetMessagingTimeout($0, 0.15)
+            return attribute($0, kAXRoleAttribute) as? String == role &&
+                attribute($0, kAXSubroleAttribute) as? String == subrole
+        }
+        return matching.count == 1 ? matching.first : nil
+    }
+
+    func rememberWorkspace() -> String {
+        guard AXIsProcessTrusted() else { return "保存布局需要辅助功能权限" }
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        var seen = Set<pid_t>()
+        var saved: [LayoutWindow] = []
+        for row in rows where seen.count < 8 {
+            guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != getpid(), seen.insert(pid).inserted,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                  let bundle = app.bundleIdentifier,
+                  let window = Self.layoutWindow(app, role: kAXWindowRole, subrole: kAXStandardWindowSubrole),
+                  let frame = Self.frame(window) else { continue }
+            saved.append(LayoutWindow(bundle: bundle, role: kAXWindowRole, subrole: kAXStandardWindowSubrole, frame: frame))
+        }
+        guard !saved.isEmpty, let record = try? JSONEncoder().encode(saved) else { return "没有可保存的单一标准窗口" }
+        UserDefaults.standard.set(record, forKey: Self.workspaceKey)
+        return "已保存 \(saved.count) 个窗口的位置和尺寸"
+    }
+
+    func restoreWorkspace() -> String {
+        guard AXIsProcessTrusted() else { return "恢复布局需要辅助功能权限" }
+        guard let record = UserDefaults.standard.data(forKey: Self.workspaceKey), record.count <= 8192,
+              let entries = try? JSONDecoder().decode([LayoutWindow].self, from: record),
+              !entries.isEmpty, entries.count <= 8 else { return "没有可用的窗口布局" }
+        let screens = NSScreen.screens.compactMap {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map {
+                CGDisplayBounds($0.uint32Value)
+            }
+        }
+        var restored = 0
+        for entry in entries {
+            let apps = NSRunningApplication.runningApplications(withBundleIdentifier: entry.bundle)
+            guard apps.count == 1, let app = apps.first,
+                  screens.contains(where: { $0.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY)) }),
+                  let window = Self.layoutWindow(app, role: entry.role, subrole: entry.subrole),
+                  let previous = Self.frame(window) else { continue }
+            if Self.setFrame(entry.frame, on: window) { restored += 1 }
+            else { _ = Self.setFrame(previous, on: window) }
+        }
+        let skipped = entries.count - restored
+        return skipped == 0 ? "已恢复 \(restored) 个窗口" :
+            "已恢复 \(restored) 个窗口，\(skipped) 个无法匹配或移动（应用、窗口或显示器已变化）"
+    }
+
     private static func setFrame(_ frame: CGRect, on window: AXUIElement) -> Bool {
         var origin = frame.origin
         var size = frame.size

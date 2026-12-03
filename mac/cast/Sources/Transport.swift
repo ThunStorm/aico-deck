@@ -74,7 +74,7 @@ struct ADB {
     }
 }
 
-private func be<T: FixedWidthInteger>(_ number: T) -> Data {
+func be<T: FixedWidthInteger>(_ number: T) -> Data {
     var value = number.bigEndian
     return withUnsafeBytes(of: &value) { Data($0) }
 }
@@ -90,6 +90,7 @@ final class CastHost: @unchecked Sendable {
     private static let virtualInput: UInt16 = 0x0020
     private static let receiverFeatures: UInt16 = 0x0040
     private static let deckCapability: UInt16 = 0x0080
+    private static let productivity: UInt16 = 0x0100
     private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
@@ -144,6 +145,14 @@ final class CastHost: @unchecked Sendable {
     private let qualitySelected: (CastQuality, UInt64) -> Void
     private let actionRequested: (UInt8, UInt64, UInt64) -> Void
     private let deckRequested: (Data, UInt64, UInt64) -> Void
+    private let approveTerminal: (UInt64, UInt64, @escaping (Bool) -> Void) -> Void
+    private var terminalAllowed: Bool
+    private var terminal: CastTerminal?
+    private var terminalRequest: UInt64?
+    private var agentAllowed: Bool
+    private var agentTimer: DispatchSourceTimer?
+    private var agentRequest: Task<Void, Never>?
+    private var agentSubscription: UUID?
     let diagnostics: CastDiagnostics
 
     init(adb: ADB, device: ADBDevice?, source: CastSource?, mode: VideoMode, allowControl: Bool,
@@ -154,7 +163,9 @@ final class CastHost: @unchecked Sendable {
          qualitySelected: @escaping (CastQuality, UInt64) -> Void = { _, _ in },
          actionRequested: @escaping (UInt8, UInt64, UInt64) -> Void = { _, _, _ in },
          autoLaunch: Bool = true,
-         deckRequested: @escaping (Data, UInt64, UInt64) -> Void = { _, _, _ in }) {
+         deckRequested: @escaping (Data, UInt64, UInt64) -> Void = { _, _, _ in },
+         agentAllowed: Bool = false, terminalAllowed: Bool = false,
+         approveTerminal: @escaping (UInt64, UInt64, @escaping (Bool) -> Void) -> Void = { _, _, reply in reply(false) }) {
         self.adb = adb
         selectedSerial = device?.serial
         self.source = source
@@ -170,6 +181,9 @@ final class CastHost: @unchecked Sendable {
         self.diagnostics = diagnostics
         self.autoLaunch = autoLaunch
         self.deckRequested = deckRequested
+        self.agentAllowed = agentAllowed
+        self.terminalAllowed = terminalAllowed
+        self.approveTerminal = approveTerminal
         if allowControl { input = source.flatMap(CastInput.init(source:)) }
     }
 
@@ -391,7 +405,7 @@ final class CastHost: @unchecked Sendable {
                     self.handoff = nil
                     self.deck = kind == 1
                     self.deckWasLast = self.deck
-                    self.negotiated = UInt16(capabilities) & (kind == 0 ? base : base | Self.deckCapability)
+                    self.negotiated = UInt16(capabilities) & (kind == 0 ? base : base | Self.deckCapability | (kind == 1 ? Self.productivity : 0))
                     self.activate(candidate, promoted: kind == 2)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -401,7 +415,7 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 || type == 23 {
+                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 || (23...25).contains(type) {
                     self.receiveControl(type, body: body)
                 } else {
                     self.disconnected(candidate)
@@ -415,6 +429,10 @@ final class CastHost: @unchecked Sendable {
     private func accepts(_ type: UInt8, size: Int) -> Bool {
         if !authenticated { return (type == 1 && [36, 40, 41, 73].contains(size)) || (type == 12 && size == 32) }
         if deck {
+            if negotiated & Self.productivity != 0 {
+                if type == 24 { return size == 25 }
+                if type == 25 { return (25...4121).contains(size) }
+            }
             return (type == 6 && size == 8) || (type == 13 && size == 9) ||
                 (type == 23 && (25...172).contains(size))
         }
@@ -500,8 +518,14 @@ final class CastHost: @unchecked Sendable {
         guard !confirmingPower else { return }
         let data = Data(body.dropFirst(24))
         switch type {
+        case 24:
+            guard data[0] <= 1 else { if let client { disconnected(client) }; return }
+            stopAgent()
+            if data[0] == 1 && terminal == nil && terminalRequest == nil { startAgent() }
+        case 25:
+            receiveTerminal(data, sequence: sequence)
         case 23:
-            guard !receiverWatch else {
+            guard !receiverWatch, terminal == nil, terminalRequest == nil, agentSubscription == nil else {
                 replyDeck(1, generation: generation, sequence: sequence)
                 return
             }
@@ -650,6 +674,115 @@ final class CastHost: @unchecked Sendable {
         }
     }
 
+    func setProductivity(agentAllowed: Bool, terminalAllowed: Bool) {
+        queue.async {
+            self.terminalAllowed = terminalAllowed
+            if !terminalAllowed && (self.terminal != nil || self.terminalRequest != nil) {
+                self.endTerminal(status: 2)
+            }
+            guard self.agentAllowed != agentAllowed else { return }
+            self.agentAllowed = agentAllowed
+            if self.agentSubscription != nil {
+                self.stopAgent()
+                self.startAgent()
+            }
+        }
+    }
+
+    private func sendProductivity(_ type: UInt8, _ data: Data) {
+        guard let client else { return }
+        _ = send(packet(type, be(generation) + data), to: client)
+    }
+
+    private func stopAgent() {
+        agentSubscription = nil
+        agentTimer?.cancel()
+        agentTimer = nil
+        agentRequest?.cancel()
+        agentRequest = nil
+    }
+
+    private func startAgent() {
+        let subscription = UUID()
+        agentSubscription = subscription
+        guard agentAllowed else { sendProductivity(24, Data([1])); return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 5, leeway: .milliseconds(500))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.agentSubscription == subscription, self.agentRequest == nil else { return }
+            self.agentRequest = Task { [weak self] in
+                let snapshot = await CastAgentStatus.snapshot()
+                self?.queue.async { [weak self] in
+                    guard let self, self.agentSubscription == subscription else { return }
+                    self.agentRequest = nil
+                    self.sendProductivity(24, snapshot)
+                }
+            }
+        }
+        agentTimer = timer
+        timer.resume()
+    }
+
+    func awaitingTerminal(generation: UInt64, sequence: UInt64) -> Bool {
+        queue.sync { self.generation == generation && terminalRequest == sequence }
+    }
+
+    private func receiveTerminal(_ data: Data, sequence: UInt64) {
+        let command = data[0]
+        switch command {
+        case 0, 2:
+            guard data.count == 5 else { break }
+            let columns = UInt16(readWord(data, 1, count: 2)), rows = UInt16(readWord(data, 3, count: 2))
+            guard (20...240).contains(columns), (4...120).contains(rows) else { break }
+            if command == 2 {
+                if terminal?.resize(columns: columns, rows: rows) == false { endTerminal(status: 3) }
+                return
+            }
+            guard terminalAllowed, !receiverWatch else { sendProductivity(25, Data([2])); return }
+            guard terminal == nil, terminalRequest == nil, deckRequest == nil else { return }
+            stopAgent()
+            let current = generation
+            terminalRequest = sequence
+            approveTerminal(current, sequence) { [weak self] approved in
+                self?.queue.async { [weak self] in
+                    guard let self, self.generation == current, self.terminalRequest == sequence else { return }
+                    self.terminalRequest = nil
+                    guard approved, self.terminalAllowed, !self.receiverWatch else {
+                        self.sendProductivity(25, Data([2]))
+                        return
+                    }
+                    self.terminal = CastTerminal(columns: columns, rows: rows, queue: self.queue) { [weak self] in
+                        self?.readTerminal()
+                    }
+                    self.sendProductivity(25, Data([self.terminal == nil ? 3 : 0]))
+                }
+            }
+            return
+        case 1:
+            guard data.count > 1 else { break }
+            if terminal?.write(Data(data.dropFirst())) == false { endTerminal(status: 3) }
+            return
+        case 3:
+            guard data.count == 1 else { break }
+            endTerminal(status: 4)
+            return
+        default: break
+        }
+        if let client { disconnected(client) }
+    }
+
+    private func readTerminal() {
+        guard let terminal, pending < 3 else { return }
+        guard let bytes = terminal.read() else { endTerminal(status: 4); return }
+        if !bytes.isEmpty { sendProductivity(25, Data([1]) + bytes) }
+    }
+
+    private func endTerminal(status: UInt8) {
+        terminalRequest = nil
+        terminal = nil
+        sendProductivity(25, Data([status]))
+    }
+
     private func replyDeck(_ status: UInt8, generation: UInt64, sequence: UInt64) {
         guard let client else { return }
         _ = send(packet(23, be(generation) + be(sequence) + Data([status])), to: client)
@@ -679,6 +812,9 @@ final class CastHost: @unchecked Sendable {
         }
         input?.endSession()
         input = nil
+        stopAgent()
+        terminalRequest = nil
+        terminal = nil
         deck = false
         deckRequest = nil
         heartbeat?.cancel()

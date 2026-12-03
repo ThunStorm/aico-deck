@@ -12,6 +12,8 @@ private struct SourceOption {
 final class CastApp: NSObject, NSApplicationDelegate {
     private let bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private var sharesAgentStatus = false
+    private var terminalPromptOpen = false
     private var host: CastHost?
     private var stream: CastStream?
     private var captureTask: Task<Void, Never>?
@@ -131,6 +133,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
             }
         }
         menu.addItem(.separator())
+        add("共享 LocalAiMux 本地状态", #selector(toggleAgentStatus)).state = sharesAgentStatus ? .on : .off
+        add("保存当前窗口布局", #selector(saveWorkspace))
+        add("恢复已保存窗口布局", #selector(restoreWorkspace))
         add("导出本地诊断…", #selector(exportDiagnostics))
         add("退出 Aico Deck 投屏", #selector(quit))
     }
@@ -151,9 +156,43 @@ final class CastApp: NSObject, NSApplicationDelegate {
         rebuild()
     }
 
+    @objc private func saveWorkspace() {
+        message = desktopActions.rememberWorkspace()
+        rebuild()
+    }
+
+    @objc private func restoreWorkspace() {
+        message = desktopActions.restoreWorkspace()
+        rebuild()
+    }
+
+    @objc private func toggleAgentStatus() {
+        sharesAgentStatus.toggle()
+        host?.setProductivity(agentAllowed: sharesAgentStatus, terminalAllowed: wantsControl)
+        rebuild()
+    }
+
+    private func confirmTerminal(generation: UInt64, sequence: UInt64, reply: @escaping (Bool) -> Void) {
+        guard !terminalPromptOpen, host?.awaitingTerminal(generation: generation, sequence: sequence) == true else {
+            reply(false)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "允许 Pro 8 使用本机终端？"
+        alert.informativeText = "当前 USB 会话将获得此 Mac 用户的命令行权限。退出终端或 USB 断开时关闭会话。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "允许本次")
+        NSApp.activate(ignoringOtherApps: true)
+        terminalPromptOpen = true
+        let allowed = alert.runModal() == .alertSecondButtonReturn
+        terminalPromptOpen = false
+        reply(allowed)
+    }
+
     @objc private func toggleControl() {
         wantsControl.toggle()
         if let host {
+            host.setProductivity(agentAllowed: sharesAgentStatus, terminalAllowed: wantsControl)
             let allowed = canControl(prompt: true)
             host.select(current, mode: VideoMode(size: current?.size ?? .zero, quality: quality),
                         allowControl: allowed, reason: "正在应用触控设置…")
@@ -622,6 +661,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
                                 await self.runDeckAction(data, generation: generation, sequence: sequence, host: host)
                             }
                         }
+                    }, agentAllowed: sharesAgentStatus, terminalAllowed: wantsControl && qaMode == nil,
+                    approveTerminal: { [weak self] generation, sequence, reply in
+                        DispatchQueue.main.async {
+                            guard let self, self.operationID == id else { reply(false); return }
+                            self.confirmTerminal(generation: generation, sequence: sequence, reply: reply)
+                        }
                     })
                 self.host = host
                 try host.start()
@@ -660,6 +705,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         sourceWatch?.cancel()
         extensionTimeout?.cancel()
         if generation == nil {
+            if terminalPromptOpen { NSApp.abortModal() }
             dismissPowerAlert()
             localOutput.restore()
             desktopActions.clear()
@@ -855,6 +901,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     }
 
     private func stop(_ next: String) {
+        if terminalPromptOpen { NSApp.abortModal() }
         dismissPowerAlert()
         operationID = UUID()
         operation?.cancel()

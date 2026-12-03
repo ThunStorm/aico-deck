@@ -20,6 +20,9 @@ import android.os.PowerManager;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -30,9 +33,12 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,7 +51,17 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
     private final Handler handler = new Handler(Looper.getMainLooper());
     private DeckSettings settings;
     private List<DeckSettings.Tile> tiles;
-    private LinearLayout grid;
+    private LinearLayout grid, productivityPane;
+    private ScrollView deckScroll, terminalScroll;
+    private TextView agentStatus, terminalText;
+    private EditText terminalInput;
+    private Button addTile, agentButton, terminalButton, terminalOpen, terminalSend;
+    private TerminalOutput terminalOutput;
+    private final ByteArrayOutputStream terminalBytes = new ByteArrayOutputStream();
+    private CastConnection queuedTerminal;
+    private boolean terminalActive, terminalPending, outputScheduled;
+    private int panel, terminalColumns, terminalRows;
+    private static final int GRID = 0, AGENT = 1, TERMINAL = 2;
     private TextView status;
     private Button reconnect;
     private CastConnection connection;
@@ -83,18 +99,27 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         reconnect = button("连接 USB", this::connect);
         header.addView(reconnect);
-        header.addView(button("添加按钮", () -> chooseType(-1)));
+        addTile = button("添加按钮", () -> chooseType(-1));
+        agentButton = button("Agent 状态", () -> selectPanel(panel == AGENT ? GRID : AGENT));
+        terminalButton = button("USB 终端", () -> selectPanel(panel == TERMINAL ? GRID : TERMINAL));
+        header.addView(addTile);
+        header.addView(agentButton);
+        header.addView(terminalButton);
         header.addView(button("返回", this::finish));
         status = text("已停止，点击连接 USB", 18);
         status.setTextColor(ACCENT);
         status.setPadding(0, dp(12), 0, dp(16));
         page.addView(status);
-        ScrollView scroll = new ScrollView(this);
+        deckScroll = new ScrollView(this);
         grid = column();
-        scroll.addView(grid);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        deckScroll.addView(grid);
+        page.addView(deckScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        productivityPane = column();
+        productivityPane.setVisibility(View.GONE);
+        page.addView(productivityPane, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         render();
+        updateProductivityButtons();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -118,6 +143,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
 
     @Override protected void onPause() {
         resumed = false;
+        closePanel();
         unregisterReceiver(receiver);
         stop(1, "已断开，点击连接 USB");
         super.onPause();
@@ -131,6 +157,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
     private void connect() {
         if (!resumed || !interactive()) return;
         close(0);
+        closePanel();
         show("正在连接 Mac · USB");
         reconnect.setEnabled(false);
         open(null, nonce());
@@ -149,10 +176,17 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         ready = false;
         pending = 0;
         handler.removeCallbacksAndMessages(null);
+        synchronized (terminalBytes) {
+            terminalBytes.reset();
+            queuedTerminal = null;
+            outputScheduled = false;
+        }
+        updateProductivityButtons();
     }
 
     private void stop(int reason, String message) {
         close(reason);
+        closePanel();
         show(message);
         reconnect.setEnabled(true);
     }
@@ -161,6 +195,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         runOnUiThread(() -> {
             if (connection != from) return;
             ready = true;
+            updateProductivityButtons();
             show("USB 已连接 · 纯控制");
         });
     }
@@ -171,10 +206,206 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         });
     }
 
+    private void updateProductivityButtons() {
+        boolean enabled = ready && connection.hasProductivity();
+        agentButton.setEnabled(enabled && pending == 0 && panel != TERMINAL);
+        terminalButton.setEnabled(enabled && pending == 0);
+    }
+
+    private void closePanel() {
+        if (panel == GRID) return;
+        if (panel == AGENT && ready) connection.productivity(CastConnection.AGENT, new byte[]{0});
+        if (panel == TERMINAL) {
+            if (terminalInput != null) {
+                getSystemService(InputMethodManager.class).hideSoftInputFromWindow(terminalInput.getWindowToken(), 0);
+                terminalInput.getText().clear();
+            }
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        panel = GRID;
+        terminalActive = terminalPending = false;
+        terminalOutput = null;
+        terminalText = agentStatus = null;
+        terminalInput = null;
+        productivityPane.removeAllViews();
+        productivityPane.setVisibility(View.GONE);
+        deckScroll.setVisibility(View.VISIBLE);
+        addTile.setVisibility(View.VISIBLE);
+        agentButton.setText("Agent 状态");
+        terminalButton.setText("USB 终端");
+    }
+
+    private void selectPanel(int next) {
+        if (!resumed || !interactive() || !ready || pending != 0 || !connection.hasProductivity()) return;
+        if (panel == TERMINAL) {
+            // A fresh authenticated session cannot receive replies from the previous PTY.
+            close(1);
+            closePanel();
+            connect();
+            return;
+        }
+        closePanel();
+        if (next == GRID) {
+            show("USB 已连接 · 纯控制");
+            return;
+        }
+        panel = next;
+        updateProductivityButtons();
+        addTile.setVisibility(View.GONE);
+        deckScroll.setVisibility(View.GONE);
+        productivityPane.setVisibility(View.VISIBLE);
+        if (next == AGENT) {
+            agentButton.setText("返回按钮");
+            show("Agent 状态 · USB");
+            agentStatus = text("正在读取 LocalAiMux…", 24);
+            productivityPane.addView(agentStatus);
+            connection.productivity(CastConnection.AGENT, new byte[]{1});
+        } else {
+            terminalButton.setText("关闭终端");
+            createTerminal();
+        }
+    }
+
+    private void createTerminal() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        show("USB 终端 · 等待请求");
+        terminalOutput = new TerminalOutput();
+        terminalScroll = new ScrollView(this);
+        terminalText = text("", 17);
+        terminalText.setTypeface(Typeface.MONOSPACE);
+        terminalScroll.addView(terminalText);
+        productivityPane.addView(terminalScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        terminalScroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (terminalActive) sendTerminalSize(2);
+        });
+        terminalOpen = button("请求 Mac 授权", () -> {
+            if (terminalActive || terminalPending || !ready || !interactive()) return;
+            terminalPending = true;
+            terminalOpen.setEnabled(false);
+            show("请在 Mac 上确认终端授权");
+            sendTerminalSize(0);
+        });
+        terminalInput = field(productivityPane, "终端输入", "", 1000);
+        terminalInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        terminalInput.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        terminalInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        terminalInput.setSaveEnabled(false);
+        terminalInput.setEnabled(false);
+        terminalInput.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEND) return false;
+            sendTerminalLine();
+            return true;
+        });
+        LinearLayout row = new LinearLayout(this);
+        productivityPane.addView(row);
+        row.addView(terminalOpen);
+        terminalSend = button("发送 ↵", this::sendTerminalLine);
+        terminalSend.setEnabled(false);
+        row.addView(terminalSend);
+        row.addView(button("Ctrl+C", () -> sendTerminalBytes(new byte[]{3})));
+        row.addView(button("Ctrl+D", () -> sendTerminalBytes(new byte[]{4})));
+        CheckBox hide = new CheckBox(this);
+        hide.setText("隐藏输入");
+        hide.setTextColor(Color.WHITE);
+        hide.setOnCheckedChangeListener((view, checked) -> terminalInput.setInputType(InputType.TYPE_CLASS_TEXT |
+            (checked ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)));
+        row.addView(hide);
+    }
+
+    private void sendTerminalSize(int action) {
+        int columns = Math.max(20, Math.min(240, (int) (terminalScroll.getWidth() / terminalText.getPaint().measureText("M"))));
+        int rows = Math.max(4, Math.min(120, terminalScroll.getHeight() / terminalText.getLineHeight()));
+        if (action == 2 && terminalColumns == columns && terminalRows == rows) return;
+        terminalColumns = columns;
+        terminalRows = rows;
+        connection.productivity(CastConnection.TERMINAL, ByteBuffer.allocate(5)
+            .put((byte) action).putShort((short) columns).putShort((short) rows).array());
+    }
+
+    private void sendTerminalLine() {
+        if (!terminalActive || !interactive()) return;
+        sendTerminalBytes((terminalInput.getText().toString() + "\r").getBytes(StandardCharsets.UTF_8));
+        terminalInput.getText().clear();
+    }
+
+    private void sendTerminalBytes(byte[] bytes) {
+        if (!terminalActive || !ready || !interactive()) return;
+        connection.productivity(CastConnection.TERMINAL, ByteBuffer.allocate(1 + bytes.length)
+            .put((byte) 1).put(bytes).array());
+    }
+
+    @Override public void productivity(CastConnection from, int type, byte[] body) {
+        if (type == CastConnection.TERMINAL && body[0] == 1) {
+            queueTerminalOutput(from, body);
+            return;
+        }
+        runOnUiThread(() -> {
+            if (from != connection) return;
+            if (type == CastConnection.AGENT && panel == AGENT) {
+                if (body[0] == 0) {
+                    ByteBuffer payload = ByteBuffer.wrap(body, 1, 12);
+                    Date updated = new Date(payload.getLong() * 1000);
+                    long active = Integer.toUnsignedLong(payload.getInt());
+                    agentStatus.setText("LocalAiMux · 在线\n活动请求 " + active + "\n更新时间 " +
+                        DateFormat.getDateTimeInstance().format(updated) + "\n任务名称和待确认状态未由此接口提供");
+                } else agentStatus.setText(body[0] == 1 ? "请在 Mac 菜单授权共享 LocalAiMux 本地状态" :
+                    "LocalAiMux 离线或状态接口不可用");
+            }
+            if (type == CastConnection.TERMINAL && panel == TERMINAL) {
+                terminalPending = false;
+                terminalActive = body[0] == 0;
+                terminalOpen.setEnabled(!terminalActive && body[0] != 4 && body[0] != 3);
+                terminalInput.setEnabled(terminalActive);
+                terminalSend.setEnabled(terminalActive);
+                if (!terminalActive) terminalInput.getText().clear();
+                String[] states = {"USB 终端已连接", "", "Mac 拒绝授权或触屏控制已关闭", "终端无法继续，请关闭后重连", "终端已结束"};
+                show(states[body[0]]);
+                if (terminalActive) sendTerminalSize(2);
+            }
+        });
+    }
+
+    private void queueTerminalOutput(CastConnection from, byte[] body) {
+        synchronized (terminalBytes) {
+            if (queuedTerminal != from) terminalBytes.reset();
+            queuedTerminal = from;
+            if (terminalBytes.size() + body.length - 1 > 32 * 1024) {
+                from.close(0);
+                handler.post(() -> {
+                    if (connection == from) stop(0, "终端输出过快，已结束 USB 会话");
+                });
+                return;
+            }
+            terminalBytes.write(body, 1, body.length - 1);
+            if (outputScheduled) return;
+            outputScheduled = true;
+            handler.postDelayed(this::paintTerminalOutput, 60);
+        }
+    }
+
+    private void paintTerminalOutput() {
+        byte[] bytes;
+        CastConnection owner;
+        synchronized (terminalBytes) {
+            bytes = terminalBytes.toByteArray();
+            owner = queuedTerminal;
+            terminalBytes.reset();
+            outputScheduled = false;
+        }
+        if (owner == connection && terminalOutput != null && bytes.length > 0) {
+            boolean follow = !terminalScroll.canScrollVertically(1);
+            terminalText.setText(terminalOutput.append(bytes));
+            if (follow) terminalScroll.post(() -> {
+                if (owner == connection && terminalOutput != null) terminalScroll.fullScroll(View.FOCUS_DOWN);
+            });
+        }
+    }
+
     @Override public void deckResult(CastConnection from, long id, int result) {
         runOnUiThread(() -> {
             if (connection != from || pending != id) return;
             pending = 0;
+            updateProductivityButtons();
             handler.removeCallbacksAndMessages(null);
             if (result == 0 && handoff != null && resumed && interactive()) {
                 Intent cast = new Intent(this, CastActivity.class).putExtra("deck-handoff", handoff)
@@ -197,6 +428,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         if (pending != 0) return;
         pending = connection.deckAction(action);
         if (pending == 0) return;
+        updateProductivityButtons();
         handoff = next;
         targetBundle = bundle;
         show("正在等待 Mac 回执…");

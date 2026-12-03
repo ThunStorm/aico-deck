@@ -48,7 +48,7 @@ host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), d
             let status: UInt8 = DeckAction(data) == nil ? 4 : 1
             host.finishDeckAction(status, generation: generation, sequence: sequence)
         }
-    })
+    }, terminalAllowed: true, approveTerminal: { _, sequence, reply in reply(sequence > 6) })
 try host.start()
 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
     try? diagnostics.export(to: directory.appendingPathComponent("diagnostics.json"))
@@ -142,9 +142,14 @@ def run(root):
                     f"{shlex.quote(__file__)} fake {shlex.quote(str(root))} \"$@\"\n")
     fake.chmod(0o700)
     (root / "devices").write_text("fixture:1 extra:2")
-    subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(root / "main.swift"),
+    bridge = sources.parent / "Bridge"
+    pty_object = root / "CastPTY.o"
+    subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-c",
+                    str(bridge / "CastPTY.c"), "-o", str(pty_object)], check=True)
+    subprocess.run(["xcrun", "swiftc", "-warnings-as-errors", "-import-objc-header", str(bridge / "CastPTY.h"),
+                    str(pty_object), "-O", "-swift-version", "5", str(root / "main.swift"),
                     *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift",
-                                                       "DeckAction.swift", "MacCastActions.swift"]],
+                                                       "DeckAction.swift", "MacCastActions.swift", "CastProductivity.swift"]],
                     "-o", str(root / "host")], check=True)
     host = subprocess.Popen([str(root / "host"), str(root)])
     try:
@@ -390,6 +395,68 @@ def run(root):
             write(peer, 23, control(epoch, generation, 1) + b"\x99")
             assert wait_frame(peer, epoch, 23) == struct.pack(">QQB", generation, 1, 1)
 
+        # An ordinary legacy cast resets the previously selected receiver watch mode.
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token)
+            assert read(peer)[0] == 2
+
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x018f, 1))
+            kind, body = read(peer)
+            version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+            assert (kind, version, capabilities) == (2, 1, 0x018f)
+            prefix = struct.pack(">Q", generation)
+
+            def productivity(packet, sequence, payload):
+                write(peer, packet, control(epoch, generation, sequence) + payload)
+
+            def terminal_until(needle):
+                output = b""
+                while needle not in output:
+                    payload = wait_frame(peer, epoch, 25)
+                    assert payload.startswith(prefix + b"\x01")
+                    output += payload[9:]
+                    assert len(output) <= 8192
+                return output
+
+            productivity(24, 4, b"\x01")
+            assert wait_frame(peer, epoch, 24) == prefix + b"\x01"
+            productivity(24, 5, b"\x00")
+            productivity(25, 6, struct.pack(">BHH", 0, 80, 24))
+            assert wait_frame(peer, epoch, 25) == prefix + b"\x02"
+            productivity(25, 7, struct.pack(">BHH", 0, 80, 24))
+            assert wait_frame(peer, epoch, 25) == prefix + b"\x00"
+            terminal_until(b"aico$ ")
+            productivity(25, 8, struct.pack(">BHH", 2, 91, 33))
+            productivity(25, 9, b"\x01stty size; id -u; sleep 60 & echo CHILD:$!\r")
+            output = terminal_until(b"aico$ ")
+            assert b"33 91\r\n" in output and f"\r\n{os.getuid()}\r\n".encode() in output
+            import re
+            child_pid = int(re.search(rb"CHILD:(\d+)", output)[1])
+            assert subprocess.run(["kill", "-0", str(child_pid)], capture_output=True).returncode == 0
+            productivity(23, 10, b"\x04\x01")
+            assert wait_frame(peer, epoch, 23) == struct.pack(">QQB", generation, 10, 1)
+        # Socket loss closes and reaps the PTY and its background child.
+        poll(lambda: subprocess.run(["kill", "-0", str(child_pid)], capture_output=True).returncode != 0)
+        time.sleep(1.22)
+        token = reopen()
+        with connect() as peer:
+            hello(peer, token, struct.pack(">HHB", 1, 0x018f, 1))
+            kind, body = read(peer)
+            _, _, epoch, generation = struct.unpack(">HHQQ", body)
+            assert kind == 2
+            productivity(25, 7, struct.pack(">BHH", 0, 80, 24))
+            assert wait_frame(peer, epoch, 25) == struct.pack(">QB", generation, 0)
+            productivity(25, 8, b"\x03")
+            # The shell prompt may have arrived before the explicit close.
+            while (reply := wait_frame(peer, epoch, 25))[8] == 1:
+                pass
+            assert reply == struct.pack(">QB", generation, 4)
+
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
         assert sum(event["kind"] == "receiver_stop" for event in events) == len(stops) + 1
@@ -400,7 +467,7 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
-        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions, diagnostics and Phase 5 control isolation checks")
+        print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions, diagnostics and Phase 5 control isolation and Phase 6 PTY checks")
     finally:
         host.terminate()
         host.wait(timeout=5)
