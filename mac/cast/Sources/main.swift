@@ -101,7 +101,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private func rebuild() {
         menu.removeAllItems()
         add(message, nil)
-        if let current { add("正在投送 · " + current.description, nil) }
+        if let current, stream != nil { add("正在投送 · " + current.description, nil) }
         menu.addItem(.separator())
         if host != nil || working { add("停止投屏和自动连接", #selector(stopFromMenu)) }
         else {
