@@ -145,4 +145,4 @@ APK minSdk/targetSdk 28，正式清单仅有 INTERNET 权限、无 JNI。实际 
 
 ## Worktree 与临时目录清理
 
-Phase 0–6 的干净旧 Worktree 目录已移除，保留其本地分支提交。所有 Phase 0–6 的验收原始证据从旧目录集中移入忽略的 `android/cast/build/phase-evidence-archive/`，既有 Markdown 链接已改指向归档位置，Phase 3 的 645 MiB 视频与图像原件仍在。Phase 7 工作树也已在定版推送后移除；最终源码可由 dev/deck 和提交记录取得。主 Build 固定入口继续保留原运行版，0.7.1/14 交付包集中在两个 release-0.7.1 目录。`mac/cast/build` 中 Vibe 历史配对包仍可能用于回退，`android/cast/build/phase-2-audit` 是验收证据，均保留。检查 /private/var/folders 后，具名的 Phase 0/1 审计、回退和输入探针临时副本还带历史材料，未删除。构建脚本自动回收其 `mktemp` 编译目录。两个旧的 Aico Cast 快照目录和一个空目录已移除；回退 APK 的副本与 Phase 6 归档哈希相同。含 Phase 0/1 审计和回退材料的其他具名目录保留。
+Phase 0–6 的干净旧 Worktree 目录已移除，保留其本地分支提交。所有 Phase 0–6 的验收原始证据从旧目录集中移入忽略的 `android/cast/build/phase-evidence-archive/`，既有 Markdown 链接已改指向归档位置，Phase 3 的 645 MiB 视频与图像原件仍在。Phase 7 工作树也已在定版推送后移除；最终源码可由 dev/deck 和提交记录取得。主 Build 固定入口继续保留原运行版，0.7.1/14 交付包集中在两个 release-0.7.1 目录。`mac/cast/build` 中 Vibe 历史配对包仍可能用于回退，`android/cast/build/phase-2-audit` 是验收证据，均保留。检查 /private/var/folders 后，具名的 Phase 0/1 审计、回退和输入探针临时副本还带历史材料，未删除。构建脚本自动回收其 `mktemp` 编译目录。两个旧的 Aico Cast 快照目录、一次性 javac class 输出和一个空目录已移除；回退 APK 的副本与 Phase 6 归档哈希相同。含 Phase 0/1 审计和回退材料的其他具名目录保留。
