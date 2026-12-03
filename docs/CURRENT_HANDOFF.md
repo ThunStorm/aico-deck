@@ -182,3 +182,7 @@ Launcher 原本正在播放的音乐会因短时 Mac 出声暂停，Mac 停声�
 后续 Mac 更新沿用一个固定运行路径，构建 ZIP 和 QA 样本可单独归档。本机 0.3.2 目前从 `mac/cast/build/window-fix/Aico Deck Cast.app` 运行。0.3.1/0.3.2 均为 ad hoc 签名，实测新版不满足旧版的代码签名要求。查得本机钥匙串无有效代码签名身份；隔离自签试验也未取得有效身份。配置有效的 Apple Development 或 Developer ID Application 签名后，可沿用 `VIBE_MAC_SIGN_IDENTITY`，将日常运行路径一次迁移至 `~/Applications/Aico Deck Cast.app`，在该路径首次授予权限。后续确认新包满足旧包的签名要求，再原位更新，并以连续两版的录屏、系统音频和触控实测确认授权继承。[Apple 签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
 
 Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pro8-cast-next-phase-0-results.md#2026-12-01--用户手测复核)，归入 Phase 4 的输出策略和音画方向。[正式验收矩阵 T19](acceptance/pro8-cast-next-acceptance.md) 目前包含音量、输出策略、音画偏移和焦点回归，回声尚无独立的通过条件。问题来源仍待区分，包括 Mac 监听混入系统音频和扬声器返入无线麦；当前接收 APK 无麦克风采集权限。
+
+### 2026-12-03 · Phase 5 本地集成与 Phase 6 准入
+
+已从 237b434 快进到 e149c9c，与 Phase 5 分支树完全一致，固定入口 APK/ZIP 哈希与阶段交付一致。用户批准启动 Phase 6，Phase 5 人工体验验收转入 Phase 7 最终清单。Phase 6 从含此决议的集成提交创建独立工作树。
