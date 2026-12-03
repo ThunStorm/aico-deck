@@ -186,3 +186,7 @@ Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pr
 ### 2026-12-03 · Phase 5 本地集成与 Phase 6 准入
 
 已从 237b434 快进到 e149c9c，与 Phase 5 分支树完全一致，固定入口 APK/ZIP 哈希与阶段交付一致。用户批准启动 Phase 6，Phase 5 人工体验验收转入 Phase 7 最终清单。Phase 6 从含此决议的集成提交创建独立工作树。
+
+### 2026-12-03 · Cast Phase 6 0.7.0/13
+
+从本地集成提交 `78f650a` 建立 `codex/cast-phase-6` 与 `aico-deck-cast-p6`。双端候选沿原签名部署到固定 Mac 入口和 X08A 924。Control Deck 增加显式授权的 LocalAiMux 状态与 USB PTY。Mac 支持按 bundle ID 和窗口角色保存、恢复窗口布局。签名候选为 `b0a4074`，三轮标准档实显 30.00 FPS，30 轮退出重进验证视频层释放，连续实显 1,800.68 秒。T26 已通过真实 USB 与隔离 QA 主机回归，正式 App 的本机「允许本次」仍待现场确认。现有 LocalAiMux 接口提供聚合活动数，当前 Codex 桌面 App Server 通过 stdio 运行，默认代理 socket 缺失，T24 逐任务验收仍待真实来源。Phase 7 从已验收并集成的 Phase 6 提交开始，现有门禁与手测步骤见 [Phase 6 实施与验收](acceptance/pro8-cast-next-phase-6-results.md)。
