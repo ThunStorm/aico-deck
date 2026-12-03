@@ -53,6 +53,6 @@ Codex App Server 的 `thread/read` / `thread/list` 返回运行状态，加载�
 
 最终签名包连续实显 **1,800.68 秒**，31 次每分钟采样的呈现时间戳逐次推进，Mac 进程和同一 USB TCP 会话持续在线。稳态实显 30.08 FPS（29.69–30.15），首个冷启动窗口单计为 34.61 FPS。Android PSS 27.05 MiB（25.61–27.46），Mac CPU 11.80%（6.50–15.00），Mac RSS 34.92 MiB（32.28–56.42），Android 回环接收 0.357 Mbps。此轮为动态合成源，现场同拍及音画偏移继续按最终验收清单取证。证据 `standard-soak-final.log`。
 
-## Phase 7 启动条件
+## Phase 6 集成与 Phase 7 接续
 
-从验收并集成的 Phase 6 提交建立独立工作树。T24 仍需接入经授权且提供任务名称、状态和待确认的真实接口，或由用户明确接受当前只共享聚合状态的交付范围。T26 最后现场确认用正式配套包，在 Pro 8 进入 USB 终端并请求授权，在 Mac 选择「允许本次」，执行 `id -u` 和 `stty size`，改变可见行数后复查，再退出或拔线，确认 PTY 关闭。此前各阶段人工余项仍按 Phase 7 最终验收清单执行。
+2026-12-03 用户批准将 Phase 6 集成本地 `dev/deck`，并取消 Phase 7 启动门禁。T24 的逐任务数据和 T26 的正式 App 本机授权转入[最终验收清单](pro8-cast-next-acceptance.md#phase-6-转入最终验收的待办)。Phase 7 从本地 Phase 6 实际集成提交建立独立 Worktree，实验纳入正式包仍按各用例原标准验证。

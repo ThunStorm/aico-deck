@@ -189,4 +189,8 @@ Pro 8 扬声器播出无线麦回声已记在 [Phase 0 实测 T19](acceptance/pr
 
 ### 2026-12-03 · Cast Phase 6 0.7.0/13
 
-从本地集成提交 `78f650a` 建立 `codex/cast-phase-6` 与 `aico-deck-cast-p6`。双端候选沿原签名部署到固定 Mac 入口和 X08A 924。Control Deck 增加显式授权的 LocalAiMux 状态与 USB PTY。Mac 支持按 bundle ID 和窗口角色保存、恢复窗口布局。签名候选为 `b0a4074`，三轮标准档实显 30.00 FPS，30 轮退出重进验证视频层释放，连续实显 1,800.68 秒。T26 已通过真实 USB 与隔离 QA 主机回归，正式 App 的本机「允许本次」仍待现场确认。现有 LocalAiMux 接口提供聚合活动数，当前 Codex 桌面 App Server 通过 stdio 运行，默认代理 socket 缺失，T24 逐任务验收仍待真实来源。Phase 7 从已验收并集成的 Phase 6 提交开始，现有门禁与手测步骤见 [Phase 6 实施与验收](acceptance/pro8-cast-next-phase-6-results.md)。
+从本地集成提交 `78f650a` 建立 `codex/cast-phase-6` 与 `aico-deck-cast-p6`。双端候选沿原签名部署到固定 Mac 入口和 X08A 924。Control Deck 增加显式授权的 LocalAiMux 状态与 USB PTY。Mac 支持按 bundle ID 和窗口角色保存、恢复窗口布局。签名候选为 `b0a4074`，三轮标准档实显 30.00 FPS，30 轮退出重进验证视频层释放，连续实显 1,800.68 秒。T26 已通过真实 USB 与隔离 QA 主机回归，正式 App 的本机「允许本次」仍待现场确认。现有 LocalAiMux 接口提供聚合活动数，当前 Codex 桌面 App Server 通过 stdio 运行，默认代理 socket 缺失，T24 逐任务验收仍待真实来源。实现和实测记录见 [Phase 6 实施与验收](acceptance/pro8-cast-next-phase-6-results.md)。
+
+### 2026-12-03 · Phase 6 本地集成与 Phase 7 接续
+
+用户批准将 Phase 6 集成本地 `dev/deck`，并取消 Phase 7 启动门禁。集成使用经过验证的 `b0a4074` 双端代码及后续验收文档。T24 逐任务状态、T26 正式 App 的 Mac 本机授权移至[最终验收清单](acceptance/pro8-cast-next-acceptance.md#phase-6-转入最终验收的待办)。后续从本地集成提交建立 Phase 7 独立 Worktree。
