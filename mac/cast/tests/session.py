@@ -392,7 +392,7 @@ def run(root):
 
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
-        assert sum(event["kind"] == "receiver_stop" for event in events) == 30
+        assert sum(event["kind"] == "receiver_stop" for event in events) == len(stops) + 1
         assert len(events) == 256 and any(row["kind"] == "receiver_sample" for row in events)
         seeds = [row["values"]["index"] for row in events if row["kind"] == "fixture_seed"]
         assert seeds == list(range(seeds[0], 300)) and seeds[0] > 44
