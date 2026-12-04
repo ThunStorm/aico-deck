@@ -4,6 +4,10 @@
 
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
+## 2026-12-04 · Cast 优化 O0/O1 评审
+
+核验本地与实际远端 dev/deck 均为 2c68bf8。在独立 codex/cast-optimization 工作树使用主工作树完整计划副本。X08A 924 当前 APK、固定 Mac 入口均为原签名 0.7.0/13，配对回读一致；0.7.1/14 定版归档严格校验，仍供后续同机对照。基线离线检查和 30 次合成重进通过。已交付 [1280×800 交互稿](design/pro8-cast-optimization-review/index.html)、[设计说明](design/pro8-cast-optimization-review/README.md)、[协议与兼容矩阵](design/pro8-cast-optimization-review/protocol.md)及 [O0/O1 证据与预算](acceptance/pro8-cast-optimization-o0-o1.md)。控制台前台 924 系统触区已读回，Cast 沉浸态边缘、真实四触点、搜狗回调和新交互性能留作真机验证，四指默认关闭。等待用户确认设计与 Logo 后进入 O2，人工验收统一在最后，合并、推送、部署分别等明确授权。
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |

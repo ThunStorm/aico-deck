@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aico Deck Cast · O1 交互评审</title>
+<link rel="stylesheet" href="review.css">
+<script src="review.js" defer></script>
+</head>
+<body>
+<header class="review">
+  <div><span class="eyebrow">AICO DECK CAST / 交互评审</span><h1>投屏、鼠标与键盘</h1></div>
+  <a href="README.md">设计说明 ↗</a>
+</header>
+<nav class="review tabs" aria-label="评审页面">
+  <button data-page="cast" aria-pressed="true">投屏与 Dock</button><button data-page="system">连接与控制台</button>
+  <button data-page="mac">Mac 状态</button><button data-page="marks">Logo 备选</button><button data-page="references">实机参考</button>
+</nav>
+<section id="controls" class="review controls" aria-label="原型状态">
+  <label>来源比例 <select id="ratio"><option>16:9</option><option>16:10</option><option>21:9</option><option>3:1</option><option>4:3</option><option>1:1</option><option>9:16</option><option>1.7:1</option></select></label>
+  <label>状态 <select id="scenario"><option value="live">已连接</option><option value="waiting">等待首帧</option><option value="recover">断线恢复</option><option value="watch">仅观看</option><option value="permission">辅助功能未授权</option><option value="screen">录屏未授权</option><option value="focus">焦点丢失</option><option value="timeout">回执超时</option><option value="legacy">旧版 Mac</option><option value="move">移窗失败</option></select></label>
+  <label><input id="immersive" type="checkbox"> 演示沉浸态顶部 0 px</label>
+  <label><input id="guides" type="checkbox" checked> 安全区与画面尺寸</label>
+  <button id="native" aria-pressed="false">1:1 原尺寸</button>
+</section>
+<div id="frame" class="frame">
+<main id="stage" class="stage" aria-label="1280×800 原型画面" data-page="cast">
+  <section id="cast">
+    <div id="picture">
+      <div id="remote">
+        <div class="titlebar"><span class="traffic"></span><span>Aico Deck 截图测试</span></div>
+        <div id="sourceClip"><img id="sourceImage" alt="" src="../pro8-cast-screenshots-2026-12-04/01-cast-main.png" draggable="false"></div>
+        <div id="remoteText" class="remote-text" tabindex="0" aria-label="模拟 Mac 编辑焦点"><span id="written"></span><span class="caret"></span></div>
+      </div>
+      <div id="cursor" aria-hidden="true"></div>
+    </div>
+    <button id="handle" aria-label="展开快捷工具" title="展开快捷工具">⋯</button>
+    <nav id="dock" class="dock" aria-label="投屏快捷工具">
+      <button data-action="mouse" aria-label="鼠标"><i data-icon="mouse"></i><span>鼠标</span></button>
+      <button data-action="keyboard" aria-label="键盘"><i data-icon="keyboard"></i><span>键盘</span></button>
+      <button data-action="fit" aria-label="适应"><i data-icon="fit"></i><span>适应</span></button>
+      <button id="mode" data-action="mode" aria-label="切换到扩展"><i data-icon="mode"></i><span>扩展</span></button>
+      <button data-action="menu" aria-label="更多"><i data-icon="more"></i><span>更多</span></button>
+      <button data-action="hide" aria-label="隐藏 Dock"><i data-icon="hide"></i><span>收起</span></button>
+    </nav>
+    <section id="mouse" class="mouse surface" aria-label="鼠标浮窗" hidden>
+      <header><button id="grip" aria-label="拖动浮窗" title="拖动浮窗">⠿</button><strong>鼠标</strong><button id="park">停靠</button><button data-action="mouse" aria-label="关闭浮窗">×</button></header>
+      <div class="mouse-body">
+        <button id="pad">相对操作面</button><button id="wheel">滚轮 ↕</button>
+        <button data-click="左击">左键</button><button data-click="中击">中键</button><button data-click="右击">右键</button>
+        <button data-click="双击">双击</button><button id="drag" aria-pressed="false">锁定</button><button id="release">释放</button>
+      </div>
+      <footer id="mouseStatus" aria-live="polite">移动指针或点按鼠标键</footer>
+    </section>
+    <section id="keyboard" class="keyboard" aria-label="本机输入法" hidden>
+      <div class="keybar">
+        <span id="focusStatus" aria-live="polite">请点一下 Mac 编辑位置</span>
+        <button data-key="⌘" aria-pressed="false">⌘</button><button data-key="⌥" aria-pressed="false">⌥</button><button data-key="⌃" aria-pressed="false">⌃</button><button data-key="⇧" aria-pressed="false">⇧</button>
+        <button data-key="Esc">Esc</button><button data-key="←">←</button><button data-key="→">→</button><button data-key="Tab">Tab</button><button data-key="Enter">Enter</button><button id="fn">Fn</button><button id="closeKeyboard" aria-label="收起键盘">⌄</button>
+      </div>
+      <div id="functionKeys" hidden></div>
+      <div class="ime" id="ime">
+        <div class="composition"><span id="preedit"></span><input id="localInput" aria-label="本机候选与文本输入示例" placeholder="输入英文或点击下方候选"></div>
+        <div class="candidates"><button data-word="你好">你好</button><button data-word="你号">你号</button><button data-word="🙂">🙂</button><button data-word="👩🏽‍💻">👩🏽‍💻</button><button id="cancelComposition">取消候选</button><button id="backspace">退格</button></div>
+        <div id="keys" class="letters"></div>
+      </div>
+    </section>
+    <div id="notice" class="notice surface" hidden aria-live="polite"><strong></strong><p></p><button id="resolve">恢复</button></div>
+    <aside id="drawer" class="drawer surface" aria-label="操作中心" hidden></aside>
+    <div id="guideLayer" class="guides" aria-hidden="true"><div class="edge top"></div><div class="edge left"></div><div class="edge right"></div><div class="edge bottom"></div><div id="geometry"></div></div>
+  </section>
+  <section id="secondary" hidden></section>
+</main>
+</div>
+<p id="footnote" class="review note"></p>
+</body></html>
