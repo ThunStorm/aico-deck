@@ -228,4 +228,8 @@ h1{font-size:30px;margin:6px 0 18px}
 .dusk-sizes{display:flex;align-items:end;gap:18px}
 .dusk-sizes span{display:grid;justify-items:center;gap:5px}
 .dusk-sizes small{font-size:12px}
-.dusk-menu{display:flex;align-items:center;gap:7px;margin-top:16px;font-size:14px;color:var(--muted)}
+.dusk-menu{display:flex;align-items:end;gap:19px;margin-top:18px;font-size:14px;color:var(--muted)}
+.dusk-menu h3{font-size:16px;color:var(--ink);margin:0 1px 4px 0}
+.dusk-menu figure{display:grid;justify-items:center;gap:6px;margin:0;font-size:12px}
+.dusk-menu .mark-enlarged{width:62px;height:62px;border-radius:11px}
+.dusk-menu p{margin:0 0 3px}

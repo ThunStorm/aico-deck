@@ -849,11 +849,15 @@ const palettes={
 };
 // All cutouts share the top and bottom edges of the original geometry.
 const duskVariants={
-  'dusk-a':{label:'A · 均衡',description:'三角加宽，斜条保留清晰的边缘。',triangle:[53,39,67],stripe:[63,73,83,73]},
-  'dusk-b':{label:'B · 突出三角',description:'三角更饱满，斜条更细。',triangle:[54,38.5,69.5],stripe:[65.5,73.5,83.5,75.5]},
-  'dusk-c':{label:'C · 极细斜条',description:'三角最大，斜条最细、倾角更大。',triangle:[55.5,39,72],stripe:[64,70,83,77]}
+  'dusk-a':{label:'A · 均衡',description:'三角加宽，斜条保留清晰的边缘。',triangle:[53,39,67],stripeWidth:10,outerRight:83},
+  'dusk-b':{label:'B · 突出三角',description:'三角更饱满，斜条更细。',triangle:[54,38.5,69.5],stripeWidth:8,outerRight:83.5},
+  'dusk-c':{label:'C · 极细斜条',description:'三角最大，斜条最细、倾角更大。',triangle:[55.5,39,72],stripeWidth:6,outerRight:83}
 };
-const baseCutouts={triangle:[51,39,61],stripe:[57,73,83,67]};
+const baseCutouts={triangle:[51,39,61],stripeWidth:16,outerRight:83};
+function stripeEdges({triangle:[tip,,right],stripeWidth,outerRight}) {
+  const run=right-tip;
+  return [outerRight-stripeWidth-run,outerRight-run,outerRight,outerRight-stripeWidth];
+}
 const sample=(id,size,template=false,kind='full')=>{
   const css=[template?'template':'',kind==='circle'?'mark-circle':''].filter(Boolean).join(' ');
   return '<canvas data-mark="'+id+'" data-icon-kind="'+kind+'" class="'+css+'" width="'+size+'" height="'+size+'"></canvas>';
@@ -865,18 +869,22 @@ function logoBody() {
     '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample('aurora',48,false,'circle')+sample('dusk',48,false,'adaptive')+sample('aurora',24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
     '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample('aurora',80)+sample('aurora',32)+sample('dusk',32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
     '<tr><th>Mac 菜单栏</th><td><div class="mark-samples"><div class="mark-light">'+sample('teal',18,true)+
-    '</div><div class="mark-dark">'+sample('teal',16,true)+'</div></div></td><td>18 / 16 pt 单色模板 · 前屏实心</td></tr></tbody></table>'+
+    '</div><div class="mark-dark">'+sample('teal',16,true)+'</div></div></td><td>18 / 16 pt 单色模板 · 单枚三角镂空</td></tr></tbody></table>'+
     '<p><a href="logo.md">图标构造、配色与平台规范 ↗</a></p>';
 }
 function duskBody() {
   const candidates=[['dusk',{label:'当前霞光',description:'用作大小与粗细对照。'}],...Object.entries(duskVariants)];
   const sizes=(id)=>'<div class="dusk-sizes"><span>'+sample(id,48,false,'adaptive')+'<small>48 dp</small></span>'+
     '<span>'+sample(id,32)+'<small>32 pt</small></span></div>';
-  return '<h2>霞光 · 前屏镂空对照</h2><p>四版使用同一多彩底色。两枚镂空等高，整体居中。</p><div class="dusk-grid">'+
+  return '<h2>霞光 · 前屏镂空对照</h2><p>三款微调沿用霞光底色。镂空等高、整体居中，三角右边与斜条严格平行。</p><div class="dusk-grid">'+
     candidates.map(([id,{label,description}])=>'<figure>'+sample(id,160)+'<figcaption>'+label+'</figcaption>'+
       '<p>'+description+'</p>'+sizes(id)+'</figure>').join('')+
-    '</div><div class="dusk-menu"><div class="mark-light">'+sample('dusk',18,true)+'</div><div class="mark-dark">'+sample('dusk',16,true)+
-    '</div><span>菜单栏 · 统一实心小图</span></div>';
+    '</div><div class="dusk-menu"><h3>菜单栏</h3>'+
+    '<figure><div class="mark-light">'+sample('dusk',18,true)+'</div><figcaption>18 pt</figcaption></figure>'+
+    '<figure><div class="mark-dark">'+sample('dusk',16,true)+'</div><figcaption>16 pt</figcaption></figure>'+
+    '<figure><div class="mark-light mark-enlarged">'+sample('dusk',48,true)+'</div><figcaption>放大 · 亮底</figcaption></figure>'+
+    '<figure><div class="mark-dark mark-enlarged">'+sample('dusk',48,true)+'</div><figcaption>放大 · 暗底</figcaption></figure>'+
+    '<p>稍宽的单色轮廓，前屏保留一枚小三角镂空。</p></div>';
 }
 function drawMarks() {
   all('canvas[data-mark]').forEach(canvas=>{
@@ -885,7 +893,7 @@ function drawMarks() {
     g.setTransform(unit,0,0,unit,0,0);
     g.clearRect(0,0,100,100);
     const template=canvas.classList.contains('template');
-    const simple=template||canvas.width<32;
+    const simplifiedApp=canvas.width<32;
     const variant=duskVariants[canvas.dataset.mark];
     const [,background,foreground,gradient]=variant?palettes.dusk:(palettes[canvas.dataset.mark]||palettes.teal);
     if(['adaptive','circle'].includes(canvas.dataset.iconKind)) {
@@ -897,19 +905,28 @@ function drawMarks() {
     canvas.style.backgroundColor=template?'transparent':background;
     canvas.style.backgroundImage=template?'none':gradient||'none';
     g.strokeStyle=ink;g.fillStyle=ink;
-    g.lineWidth=simple?7:6;g.lineCap='round';g.lineJoin='round';
+    const [rearX,rearTop,rearBottom,rearEnd]=template?[9,11,72,17]:[12,15,70,19];
+    const front=template?[28,30,67,61,3]:[29,32,64,55,3];
+    g.lineWidth=template?8:simplifiedApp?7:6;
+    g.lineCap='round';g.lineJoin='round';
     g.beginPath();
-    g.moveTo(68,15);g.lineTo(12,15);g.lineTo(12,70);g.lineTo(19,70);
+    g.moveTo(68,rearTop);g.lineTo(rearX,rearTop);g.lineTo(rearX,rearBottom);g.lineTo(rearEnd,rearBottom);
     g.stroke();
     g.beginPath();
-    g.roundRect(29,32,64,55,3);
+    g.roundRect(...front);
     g.fill();
-    if(simple)return;
+    if(simplifiedApp&&!template)return;
     g.globalCompositeOperation='destination-out';
     g.beginPath();
-    const {triangle:[tip,left,right],stripe:[topLeft,topRight,bottomRight,bottomLeft]}=variant||baseCutouts;
-    g.moveTo(tip,42);g.lineTo(left,77);g.lineTo(right,77);g.closePath();
-    g.moveTo(topLeft,42);g.lineTo(topRight,42);g.lineTo(bottomRight,77);g.lineTo(bottomLeft,77);g.closePath();
+    if(template){
+      g.moveTo(61.5,44.5);g.lineTo(49.5,68.5);g.lineTo(73.5,68.5);g.closePath();
+    }else{
+      const cutouts=variant||baseCutouts;
+      const [tip,left,right]=cutouts.triangle;
+      const [topLeft,topRight,bottomRight,bottomLeft]=stripeEdges(cutouts);
+      g.moveTo(tip,42);g.lineTo(left,77);g.lineTo(right,77);g.closePath();
+      g.moveTo(topLeft,42);g.lineTo(topRight,42);g.lineTo(bottomRight,77);g.lineTo(bottomLeft,77);g.closePath();
+    }
     g.fill();
     g.globalCompositeOperation='source-over';
   });
