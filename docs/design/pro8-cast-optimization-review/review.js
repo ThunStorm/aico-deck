@@ -7,7 +7,7 @@ const state = {
   dock: true, mouse: false, keyboard: false, focus: false, needsReview: false, held: false,
   zoom: 1, panX: 0, panY: 0, scale: 1, x: null, y: null, px: .18, py: .34,
   scenario: 'live', top: 40, width: 1280, height: 800, bottom: 23, side: 30,
-  initialized: false, native: false, sound: true, clipboard:false
+  initialized: false, native: false, sound: true, volume:100, clipboard:false
 };
 const icons = {
   mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/>',
@@ -39,8 +39,8 @@ try{
   if(Array.isArray(saved) && saved.length===3 && saved.every(slot=>slot && Object.prototype.hasOwnProperty.call(shortcutOptions,slot.action) && typeof slot.label==='string')) shortcuts=saved;
 }catch{}
 const dockButtonCount=find('dock').querySelectorAll('button').length;
-const dockWidth=dockButtonCount*54+(dockButtonCount-1)*4;
-const dockHeight=dockButtonCount*48+(dockButtonCount-1)*4;
+const dockWidth=dockButtonCount*54;
+const dockHeight=dockButtonCount*48;
 const notices = {
   waiting: ['正在切换来源', '收到当前来源的首帧后，鼠标和键盘恢复。', '演示首帧'],
   recover: ['USB 连接已断开', '重新连接后，可继续观看与操作。输入已释放。', '重新连接'],
@@ -97,6 +97,12 @@ function sizeStage() {
   const handle = find('handle');
   handle.style.left = (vertical ? dx : dx+dockWidth-48)+'px';
   handle.style.top = dy+'px';
+  const drawer=find('drawer');
+  const drawerTop=vertical?Math.max(64,state.top+8):Math.max(64,dy+56);
+  drawer.style.top=drawerTop+'px';
+  drawer.style.right=(vertical?Math.max(96,state.width-dx+8):96)+'px';
+  drawer.style.bottom=state.height-available+Math.max(state.bottom+8,38)+'px';
+  drawer.style.maxHeight=Math.max(120,available-drawerTop-Math.max(state.bottom+8,38))+'px';
   find('geometry').textContent = width+' × '+height+' · '+anchor+' · x '+left+', y '+y;
   find('guideLayer').querySelector('.top').style.height = state.top+'px';
   find('guideLayer').querySelector('.top').hidden = !state.top;
@@ -115,12 +121,13 @@ function defaultView() {
 }
 function releaseMouse(message) {
   const gesture=mouseGesture;
+  const wasHeld=state.held;
   mouseGesture=null;
   state.held=false;
   demoSelection=undefined;
   if (gesture && mouseControl.hasPointerCapture(gesture.id)) mouseControl.releasePointerCapture(gesture.id);
   all('[data-mouse][data-down]').forEach(zone=>zone.removeAttribute('data-down'));
-  if(message || gesture) reportMouse(message || '按键已释放');
+  if(message || wasHeld) reportMouse(message || '按键已释放');
 }
 function placeMouse() {
   const {left, available, dx, dy, vertical} = state.rect;
@@ -278,7 +285,7 @@ function action(name) {
     state.mouse = !state.mouse;
     if (state.mouse) {
       closeKeyboard();
-      if(!find('mouseStatus').textContent) reportMouse('按住左键拖拽 · 中央把手移动浮窗');
+      if(!find('mouseStatus').textContent) reportMouse('左键跟手拖拽 · 下半区移动浮窗');
     }
     else {releaseMouse();lastTap=null;}
     find('cursor').style.display = state.mouse ? 'block':'none';
@@ -302,7 +309,7 @@ document.addEventListener('click',event => {
   if (button.dataset.system) { state.tab=button.dataset.system; page('system'); }
   if (button.dataset.source) { find('drawer').hidden=true; switchSource(button.dataset.source,button.textContent); }
   if (button.dataset.copy) find('clipboardStatus').textContent = '原型演示 · '+button.dataset.copy;
-  if (button.dataset.quality) { state.quality=button.dataset.quality; showDrawer('画质'); }
+  if (button.dataset.quality) { state.quality=button.dataset.quality; refreshControlValues(); }
   if (button.dataset.word) commit(button.dataset.word);
   if (button.dataset.letter) commit(button.dataset.letter);
   if (button.dataset.slot !== undefined) runShortcut(Number(button.dataset.slot));
@@ -399,14 +406,22 @@ function movePointer(dx,dy) {
   if(state.held && demoSelection!==undefined) setMark(demoSelection,cursorIndex());
 }
 
-function scrollDemo(dy) {
-  if (!dy) return;
-  find('demoText').scrollBy({top:dy*1.35});
-  reportMouse(dy>0?'向下滚动':'向上滚动');
+function scrollDemo(dx,dy) {
+  if (!dx && !dy) return;
+  find('demoText').scrollBy({left:dx*1.35,top:dy*1.35});
+  const horizontal=dx?(dx>0?'右':'左'):'';
+  const vertical=dy?(dy>0?'下':'上'):'';
+  reportMouse('向'+vertical+horizontal+'滚动');
+}
+
+function moveFloat(dx,dy) {
+  state.x=mouseControl.offsetLeft+dx;
+  state.y=mouseControl.offsetTop+dy;
+  placeMouse();
 }
 
 function tapMouse(kind) {
-  if (kind !== 'right') find('demoMenu').hidden=true;
+  if (kind === 'left') find('demoMenu').hidden=true;
   if (kind === 'left') {
     const now=performance.now();
     const double=lastTap && now-lastTap.time<400 && Math.hypot(state.px-lastTap.x,state.py-lastTap.y)<.012;
@@ -421,12 +436,6 @@ function tapMouse(kind) {
     menu.style.left=clamp(state.rect.width*state.px,0,state.rect.width-menu.offsetWidth)+'px';
     menu.style.top=clamp(state.rect.height*state.py,0,state.rect.height-menu.offsetHeight)+'px';
     reportMouse('右键单击');
-  } else if(kind==='wheel') {
-    lastTap=null;
-    reportMouse('中键单击');
-  } else if(kind==='grip') {
-    state.x=null; state.y=null; placeMouse();
-    reportMouse('浮窗已归位');
   }
 }
 
@@ -457,16 +466,15 @@ mouseControl.addEventListener('pointermove',event => {
     }
   }
   g.last=[event.clientX,event.clientY];
-  if(kind==='grip') {
-    state.x=mouseControl.offsetLeft+dx;
-    state.y=mouseControl.offsetTop+dy;
-    placeMouse();
+  if(kind==='left') {
+    moveFloat(dx,dy);
+    movePointer(dx,dy);
+    reportMouse('左键按住 · 浮窗跟手拖拽');
+  } else if(kind==='grip'||kind==='body') {
+    moveFloat(dx,dy);
     reportMouse('移动浮窗');
   } else if(kind==='wheel') {
-    scrollDemo(dy);
-  } else if(kind==='left'||kind==='body') {
-    movePointer(dx,dy);
-    reportMouse(state.held?'左键按住 · 选中拖拽':'相对移动指针');
+    scrollDemo(dx,dy);
   }
 });
 mouseControl.addEventListener('pointerup',event=>{
@@ -487,7 +495,7 @@ mouseControl.addEventListener('click',event=>{
 });
 find('wheel').addEventListener('wheel',event=>{
   event.preventDefault();
-  if(!state.held) scrollDemo(event.deltaY);
+  if(!state.held) scrollDemo(event.deltaX,event.deltaY);
 },{passive:false});
 find('stage').addEventListener('pointerdown',event=>{
   if(!mouseGesture || mouseGesture.id===event.pointerId) return;
@@ -577,7 +585,7 @@ function renderShortcuts() {
 }
 function runShortcut(index) {
   const {action}=shortcuts[index];
-  if(action==='sound') {state.sound=!state.sound;renderShortcuts();}
+  if(action==='sound') {state.sound=!state.sound;renderShortcuts();refreshControlValues();}
   else if(action==='source') showDrawer('来源');
   else if(action==='quality') showDrawer('画质');
   else if(action==='diagnose') showDrawer('诊断');
@@ -603,26 +611,55 @@ function saveShortcutSettings() {
   find('drawer').hidden=true;
   find('dock').querySelector('[data-slot]').focus();
 }
+const qualityOptions=['省资源','标准','文字优先','自动'];
+function qualityButtons(style='') {
+  return qualityOptions.map(value=>button(value,style+' data-quality="'+value+'" aria-pressed="'+(state.quality===value)+'"')).join('');
+}
+function soundControls() {
+  return button(state.sound?'声音开启':'已静音','class="wide" id="soundToggle" aria-pressed="'+state.sound+'"')+
+    '<label class="volume" for="volume"><span>接收音量</span><output id="volumeValue" for="volume">'+state.volume+'%</output>'+
+    '<input id="volume" type="range" min="0" max="100" value="'+state.volume+'"></label>';
+}
+function refreshControlValues() {
+  const status=find('centerStatus');
+  if(status) status.textContent=state.source+' · USB · '+state.quality;
+  all('#drawer [data-quality]').forEach(key=>key.setAttribute('aria-pressed',key.dataset.quality===state.quality));
+  const sound=find('soundToggle');
+  if(sound) {
+    sound.textContent=state.sound?'声音开启':'已静音';
+    sound.setAttribute('aria-pressed',state.sound);
+  }
+  const volume=find('volumeValue');
+  if(volume) volume.textContent=state.volume+'%';
+}
+function controlCenter() {
+  const drawerButton=(label,action=label)=>button(label,'data-drawer="'+action+'"');
+  const section=(name,control)=>'<section class="control-group"><h3>'+name+'</h3>'+control+'</section>';
+  const tiles=(...keys)=>'<div class="control-actions">'+keys.join('')+'</div>';
+  return '<p id="centerStatus" class="statusline">'+state.source+' · USB · '+state.quality+'</p><div class="control-grid">'+
+    section('画面',button('切换来源','class="wide" data-drawer="来源"')+tiles(qualityButtons()))+
+    section('声音',soundControls())+
+    section('输入与显示',tiles(drawerButton('仅观看'),drawerButton('键盘／剪贴板'),drawerButton('Mac 操作'),drawerButton('工具设置')))+
+    section('连接与快捷键',tiles(drawerButton('编辑快捷栏'),drawerButton('诊断'),
+      button('Control Deck','data-system="deck"'),button('连接状态','data-system="connection"')))+
+    '</div><div class="control-footer">'+button('退出投屏','data-system="connection"')+'</div>';
+}
 function showDrawer(title,slot=0) {
   releaseMouse();
   const drawer = find('drawer');
-  const cast = ['来源','画质','声音','Mac 操作','诊断','仅观看','编辑快捷栏','工具设置','键盘／剪贴板'];
-  const values = ['省资源','标准','文字优先','自动'];
+  drawer.classList.toggle('control-center',title==='操作中心');
   const top = '<div class="rail"><h2>'+title+'</h2>'+button('关闭','id="closeDrawer"')+'</div>';
   let body;
   switch (title) {
     case '操作中心':
-      body='<p>'+state.source+' · USB · '+state.quality+'</p>'+cast.map(label=>button(label,'class="row" data-drawer="'+label+'"')).join('')+
-        button('Control Deck','class="row" data-system="deck"')+button('连接状态','class="row" data-system="connection"')+
-        button('退出投屏','class="row" data-system="connection"');break;
+      body=controlCenter();break;
     case '来源':
       body='<input id="searchSource" placeholder="搜索显示器或应用窗口" aria-label="搜索来源"><div id="sourceRows">'+
         sourceRows.map(([label,mode])=>button(label,'class="row" data-source="'+mode+'"')).join('')+'</div><small>可控窗口 · 选中后尝试移入扩展屏</small>';break;
     case '画质':
-      body=values.map(value=>button(value,'class="row" data-quality="'+value+'" aria-pressed="'+(state.quality===value)+'"')).join('');break;
+      body=qualityButtons('class="row"');break;
     case '声音':
-      body=button(state.sound?'系统声音 · 开':'系统声音 · 关','class="row" id="soundToggle"')+
-        '<label>接收音量 <input type="range" min="0" max="100" value="100"></label>';break;
+      body=soundControls();break;
     case 'Mac 操作':
       body=['调度中心','显示桌面','窗口最大化','恢复窗口','睡眠、重启与关机…'].map(label=>button(label,'class="row" data-drawer="Mac 确认"')).join('');break;
     case 'Mac 确认':
@@ -660,7 +697,12 @@ function showDrawer(title,slot=0) {
     });
   };
   if(find('enableClipboard'))find('enableClipboard').onchange=event=>{state.clipboard=event.target.checked;showDrawer('键盘／剪贴板');find('enableClipboard').focus();};
-  if(find('soundToggle'))find('soundToggle').onclick=()=>{state.sound=!state.sound;showDrawer('声音');};
+  if(find('soundToggle'))find('soundToggle').onclick=()=>{
+    state.sound=!state.sound;refreshControlValues();renderShortcuts();
+  };
+  if(find('volume'))find('volume').oninput=event=>{
+    state.volume=Number(event.target.value);refreshControlValues();
+  };
   if(find('watchToggle'))find('watchToggle').onclick=()=>{drawer.hidden=true;setScenario(state.scenario==='watch'?'live':'watch');};
   if(find('legacySend'))find('legacySend').onclick=()=>{drawer.hidden=true;setScenario('timeout');};
 }
@@ -698,15 +740,24 @@ function macBody() {
     '<div class="mac-row">X08A · USB · '+state.source+'</div><div class="mac-row">屏幕与系统音频录制 · '+capture+'</div><div class="mac-row">辅助功能 · '+ax+'</div></section><section>'+
     button('开始自动连接','id="macConnect"')+button('排查权限…','id="macPermissions"')+button('断开投屏','id="macDisconnect"')+'</section></div><p id="macHint" aria-live="polite"></p>';
 }
-const sample=(id,size,template=false)=>'<canvas data-mark="'+id+'"'+(template?' class="template"':'')+' width="'+size+'" height="'+size+'"></canvas>';
+const palettes={
+  teal:['雾青','#15353a','#b5f3e4'],
+  blue:['钴蓝','#1c3060','#dce9ff'],
+  warm:['暖瓷','#ede2cb','#33312c']
+};
+const sample=(id,size,template=false,kind='full')=>{
+  const css=[template?'template':'',kind==='circle'?'mark-circle':''].filter(Boolean).join(' ');
+  return '<canvas data-mark="'+id+'" data-icon-kind="'+kind+'" class="'+css+'" width="'+size+'" height="'+size+'"></canvas>';
+};
 function logoBody() {
-  return '<h2>Logo A · 双屏</h2><div class="mark-hero">'+sample('A',148)+
-    '<p>实心前屏承托两枚镂空几何。三角与平行四边形组成 AI，后屏保留轮廓。主图形加大至方形画布宽度约 82%。</p></div>'+
-    '<table class="mark-table"><thead><tr><th>位置</th><th>实际尺寸预览</th><th>细节</th></tr></thead><tbody>'+
-    [['Android Launcher · 48 / 32 dp',48,32,'几何镂空'],['Android Cast · 48 / 24 dp',48,24,'24 dp 使用实心'],['Mac App / Dock · 96 / 32 pt',96,32,'几何镂空']].map(([label,a,b,detail])=>
-      '<tr><th>'+label+'</th><td><div class="mark-samples">'+sample('A',a)+sample('A',b)+'</div></td><td>'+detail+'</td></tr>').join('')+
-    '<tr><th>Mac 菜单栏 · 18 / 16 pt</th><td><div class="mark-samples"><div class="mark-light">'+sample('A',18,true)+
-    '</div><div class="mark-dark">'+sample('A',16,true)+'</div></div></td><td>单色，前屏直接涂实</td></tr></tbody></table>';
+  return '<h2>Logo A · 双屏</h2><p>前屏以两枚居中的几何镂空表现 AI，后屏轮廓留出断点。</p><div class="palette-line">'+
+    Object.entries(palettes).map(([id,[label,bg,ink]])=>'<figure>'+sample(id,116)+'<figcaption>'+label+'</figcaption><small>'+bg+' / '+ink+'</small></figure>').join('')+
+    '</div><table class="mark-table"><thead><tr><th>使用位置</th><th>实际尺寸预览</th><th>边界与细节</th></tr></thead><tbody>'+
+    '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample('teal',48,false,'circle')+sample('teal',48,false,'adaptive')+sample('teal',24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
+    '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample('teal',80)+sample('blue',32)+sample('warm',32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
+    '<tr><th>Mac 菜单栏</th><td><div class="mark-samples"><div class="mark-light">'+sample('teal',18,true)+
+    '</div><div class="mark-dark">'+sample('teal',16,true)+'</div></div></td><td>18 / 16 pt 单色模板 · 前屏实心</td></tr></tbody></table>'+
+    '<p><a href="logo.md">图标构造、配色与平台规范 ↗</a></p>';
 }
 function drawMarks() {
   all('canvas[data-mark]').forEach(canvas=>{
@@ -716,21 +767,27 @@ function drawMarks() {
     g.clearRect(0,0,100,100);
     const template=canvas.classList.contains('template');
     const simple=template||canvas.width<32;
-    const ink=template?(canvas.closest('.mark-light')?'#141c1d':'#f4f8f7'):'#aff5e7';
-    canvas.style.backgroundColor=template?'transparent':'#17333c';
+    const [,background,foreground]=palettes[canvas.dataset.mark] || palettes.teal;
+    if(['adaptive','circle'].includes(canvas.dataset.iconKind)) {
+      // Fit within Android's 66/108 foreground safe zone, with space for the circle mask.
+      g.translate(14,14);
+      g.scale(.72,.72);
+    }
+    const ink=template?(canvas.closest('.mark-light')?'#141c1d':'#f4f8f7'):foreground;
+    canvas.style.backgroundColor=template?'transparent':background;
     g.strokeStyle=ink;g.fillStyle=ink;
-    g.lineWidth=simple?8:6;g.lineCap='round';g.lineJoin='round';
+    g.lineWidth=simple?7:6;g.lineCap='round';g.lineJoin='round';
     g.beginPath();
-    g.moveTo(69,14);g.lineTo(12,14);g.lineTo(12,72);g.lineTo(29,72);
+    g.moveTo(68,15);g.lineTo(12,15);g.lineTo(12,70);g.lineTo(19,70);
     g.stroke();
     g.beginPath();
-    g.roundRect(29,30,62,55,3);
+    g.roundRect(29,32,64,55,3);
     g.fill();
     if(simple)return;
     g.globalCompositeOperation='destination-out';
     g.beginPath();
-    g.moveTo(49,47);g.lineTo(41,68);g.lineTo(58,68);g.closePath();
-    g.moveTo(56,47);g.lineTo(64,47);g.lineTo(75,68);g.lineTo(67,68);g.closePath();
+    g.moveTo(50,38);g.lineTo(38,72);g.lineTo(61,72);g.closePath();
+    g.moveTo(60,41);g.lineTo(73,41);g.lineTo(87,73);g.lineTo(74,73);g.closePath();
     g.fill();
     g.globalCompositeOperation='source-over';
   });
@@ -781,7 +838,7 @@ function page(name) {
     if(find('macPermissions'))find('macPermissions').onclick=()=>{find('macHint').textContent='打开 Mac 系统设置 → 隐私与安全性，检查屏幕录制与辅助功能。';};
   }
   find('footnote').textContent=name==='cast'
-    ? '交互样机 · 按住鼠标左键滑动，松手结束拖拽。更多 → 编辑快捷栏。电脑用 Alt / Ctrl + 滚轮模拟缩放。四指暂由 Dock 的同层按钮演示。'
+    ? '交互样机 · 左键拖拽时浮窗跟手；中间键和下半区只挪浮窗。更多 → 编辑快捷栏。电脑用 Alt / Ctrl + 滚轮模拟缩放。四指暂由 Dock 的同层按钮演示。'
     : '1280 × 800 评审画布 · 所有连接、窗口和权限状态均为模拟。';
 }
 function scaleStage() {

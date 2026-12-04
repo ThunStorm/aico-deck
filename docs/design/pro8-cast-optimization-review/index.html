@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="review">
-  <div><span class="eyebrow">AICO DECK CAST / 第二版交互评审</span><h1>投屏、鼠标与快捷栏</h1></div>
+  <div><span class="eyebrow">AICO DECK CAST / 第三版交互评审</span><h1>投屏、鼠标与快捷栏</h1></div>
   <a href="README.md">设计说明 ↗</a>
 </header>
 <nav class="review tabs" aria-label="评审页面">
@@ -37,10 +37,11 @@
           <div id="demoText">
             <p><span>按住左键滑动，可以选中这一行文字。</span></p>
             <p><span>松开左键，保留选区并结束拖拽。</span></p>
-            <p><span>滚轮可以翻到文档的下一页。</span></p>
-            <p><span>单击滚轮是中键，单击右键打开菜单。</span></p>
+            <p><span>按住滚轮，可以上下左右滚动。</span></p>
+            <p><span>单击右键打开菜单。</span></p>
             <p><span>这是第二页，用于查看滚动反馈。</span></p>
             <p><span>滑动到顶部可以回到文档开头。</span></p>
+            <div class="demo-width" aria-hidden="true"></div>
           </div>
         </article>
         <div id="remoteText" class="remote-text" tabindex="0" aria-label="模拟 Mac 编辑焦点"><span id="written"></span><span class="caret"></span></div>
@@ -63,9 +64,9 @@
     <section id="mouse" class="mouse" aria-label="虚拟鼠标" hidden>
       <button id="mouseLeft" data-mouse="left" aria-label="鼠标左键，按住滑动以拖拽">左</button>
       <button id="mouseRight" data-mouse="right" aria-label="鼠标右键">右</button>
-      <button id="mouseBody" data-mouse="body" aria-label="滑动移动指针">指针</button>
-      <button id="wheel" data-mouse="wheel" aria-label="滑动滚轮，点按中键" title="滑动滚轮，点按中键">↕</button>
-      <button id="grip" data-mouse="grip" aria-label="拖动鼠标浮窗，点按归位" title="拖动浮窗，点按归位"><span aria-hidden="true"></span></button>
+      <button id="mouseBody" data-mouse="body" aria-label="拖动鼠标浮窗">移浮窗</button>
+      <button id="wheel" data-mouse="wheel" aria-label="按住滚轮四向滚动" title="按住后可上下左右滚动">↕↔</button>
+      <button id="grip" data-mouse="grip" aria-label="拖动鼠标浮窗" title="拖动浮窗"><span aria-hidden="true"></span></button>
     </section>
     <output id="mouseStatus" aria-live="polite" hidden></output>
     <section id="keyboard" class="keyboard" aria-label="本机输入法" hidden>

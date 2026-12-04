@@ -12,6 +12,10 @@
 
 复看工作树本地原片 uu-recording.mp4。第二版改用半透明鼠标形状，左键点按／连点／按住滑动，松手释放；右键、可点按的滚轮、相对指针区和浮窗把手各自分流。Dock 新增三枚可编辑键位。Logo A 增大主体，大尺寸实心前屏镂空两个 AI 几何，小尺寸使用单色实心前屏。评审包含雾面烟灰、实色石墨和珐琅亮边，推荐雾面烟灰。浏览器已通过比例与安全区、鼠标触点、快捷键持久化和 Logo 大小尺寸检查。原片独立保留本地。当前等待第二版确认，生产实现按 O2 门禁，合并、推送和部署继续分别等授权。[第二版交互及预览](design/pro8-cast-optimization-review/README.md) · [原片与鼠标状态机](design/pro8-cast-optimization-review/mouse-reference.md) · [材质与真机口径](design/pro8-cast-optimization-review/materials.md)
 
+## 2026-12-04 · Cast 优化 O1 第三版
+
+原型按补充操作要求更新：左键拖拽时浮窗与触点同步移动，并驱动远端拖拽；滚轮按住可在两轴滚动；中央较低按键和下半区仅移动浮窗。连体 Dock 取消底面遮罩，统一图标与文字，保留三枚可编辑键位。「更多」为画面、声音、输入与显示、连接与快捷键四组，声音在操作中心直接开关和调音量。Logo A 把扩大的镂空居中，保留两屏断点，提供雾青、钴蓝、暖瓷。隔离浏览器通过交互和静态检查，已导出七张原尺寸预览。等待第三版确认后进入生产实现，人工验收和签名候选按原计划。[第三版](design/pro8-cast-optimization-review/README.md) · [Logo 规范](design/pro8-cast-optimization-review/logo.md)
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |
