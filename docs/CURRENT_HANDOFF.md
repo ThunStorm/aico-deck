@@ -1,5 +1,7 @@
 # 当前交接 · Pro 8 Launcher 与独立音乐
 
+2026-12-04 · [Cast 后续优化计划](plans/pro8-cast-optimization.md)开始收集条目。首项是从 Pro 8 的现有来源列表选择应用窗口时，自动将该窗口移入扩展屏，待其他优化项汇总后统一实施。优化验收沿用已有证据，人工只确认改动中必须现场观察的行为。
+
 2026-11-30。本轮按用户要求将余下的真机验收交给用户。软件已构建，双包此前在 X08A 固件 924 上安装并回拉比对成功。项目后续覆盖 X08A、LX04 及其他应用；本次交付针对 X08A。接续入口为[工程约定](../AGENTS.md)、[手动验收表](acceptance/pro8-manual.md)、[开发计划与历史实测](plans/pro8-lightweight-launcher.md)和[视觉规范](design/pro8-launcher-visual-interaction.md)。
 
 ## Cast Phase 总览 · 2026-12-03
