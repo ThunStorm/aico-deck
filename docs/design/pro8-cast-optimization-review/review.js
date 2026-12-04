@@ -824,7 +824,7 @@ function consoleBody() {
   } else if(state.tab==='terminal') {
     body+='<div class="terminal" role="img" aria-label="模拟终端状态">本机授权待确认\n会话：未打开</div><p><small>受控样本 · Android 生产页面保留 FLAG_SECURE。</small></p>'+button('取消','data-system="deck"');
   } else if(state.tab==='launcher') {
-    body+='<div class="cardgrid"><div class="card"><canvas width="48" height="48" data-mark="A"></canvas><h3>Aico Deck Cast</h3>'+button('打开投屏','data-page="cast"')+'</div><div class="card"><canvas width="48" height="48" data-mark="A"></canvas><h3>Control Deck</h3>'+button('打开控制台','data-system="deck"')+'</div></div>';
+    body+='<div class="cardgrid"><div class="card"><canvas width="48" height="48" data-mark="'+selectedDusk+'"></canvas><h3>Aico Deck Cast</h3>'+button('打开投屏','data-page="cast"')+'</div><div class="card"><canvas width="48" height="48" data-mark="A"></canvas><h3>Control Deck</h3>'+button('打开控制台','data-system="deck"')+'</div></div>';
   } else if(state.tab==='agent') {
     body+='<div class="card"><h3>LocalAiMux</h3><p>活动请求 —</p><p>任务名称 —</p><p>待确认 —</p></div>';
   } else {
@@ -853,6 +853,7 @@ const duskVariants={
   'dusk-b':{label:'B · 突出三角',description:'三角更饱满，斜条更细。',triangle:[54,38.5,69.5],stripeWidth:8,outerRight:83.5},
   'dusk-c':{label:'C · 极细斜条',description:'三角最大，斜条最细、倾角更大。',triangle:[55.5,39,72],stripeWidth:6,outerRight:83}
 };
+const selectedDusk='dusk-c';
 const baseCutouts={triangle:[51,39,61],stripeWidth:16,outerRight:83};
 function stripeEdges({triangle:[tip,,right],stripeWidth,outerRight}) {
   const run=right-tip;
@@ -864,20 +865,20 @@ const sample=(id,size,template=false,kind='full')=>{
 };
 function logoBody() {
   return '<h2>Logo A · 双屏</h2><p>前屏以两枚居中的几何镂空表现 AI，后屏轮廓留出断点。</p><div class="palette-line">'+
-    Object.entries(palettes).map(([id,[label,bg,ink,,note]])=>'<figure>'+sample(id,116)+'<figcaption>'+label+'</figcaption><small>'+(note||bg+' / '+ink)+'</small></figure>').join('')+
+    Object.entries(palettes).map(([id,[label,bg,ink,,note]])=>'<figure>'+sample(id==='dusk'?selectedDusk:id,116)+'<figcaption>'+label+'</figcaption><small>'+(note||bg+' / '+ink)+'</small></figure>').join('')+
     '</div><table class="mark-table"><thead><tr><th>使用位置</th><th>实际尺寸预览</th><th>边界与细节</th></tr></thead><tbody>'+
-    '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample('aurora',48,false,'circle')+sample('dusk',48,false,'adaptive')+sample('aurora',24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
-    '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample('aurora',80)+sample('aurora',32)+sample('dusk',32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
+    '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample(selectedDusk,48,false,'circle')+sample(selectedDusk,48,false,'adaptive')+sample(selectedDusk,24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
+    '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample(selectedDusk,80)+sample(selectedDusk,32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
     '<tr><th>Mac 菜单栏</th><td><div class="mark-samples"><div class="mark-light">'+sample('teal',18,true)+
     '</div><div class="mark-dark">'+sample('teal',16,true)+'</div></div></td><td>18 / 16 pt 单色模板 · 单枚三角镂空</td></tr></tbody></table>'+
     '<p><a href="logo.md">图标构造、配色与平台规范 ↗</a></p>';
 }
 function duskBody() {
-  const candidates=[['dusk',{label:'当前霞光',description:'用作大小与粗细对照。'}],...Object.entries(duskVariants)];
+  const candidates=[['dusk',{label:'原霞光',description:'用作大小与粗细对照。'}],...Object.entries(duskVariants)];
   const sizes=(id)=>'<div class="dusk-sizes"><span>'+sample(id,48,false,'adaptive')+'<small>48 dp</small></span>'+
     '<span>'+sample(id,32)+'<small>32 pt</small></span></div>';
   return '<h2>霞光 · 前屏镂空对照</h2><p>三款微调沿用霞光底色。镂空等高、整体居中，三角右边与斜条严格平行。</p><div class="dusk-grid">'+
-    candidates.map(([id,{label,description}])=>'<figure>'+sample(id,160)+'<figcaption>'+label+'</figcaption>'+
+    candidates.map(([id,{label,description}])=>'<figure'+(id===selectedDusk?' class="dusk-selected"':'')+'>'+sample(id,160)+'<figcaption>'+label+(id===selectedDusk?' · 已选':'')+'</figcaption>'+
       '<p>'+description+'</p>'+sizes(id)+'</figure>').join('')+
     '</div><div class="dusk-menu"><h3>菜单栏</h3>'+
     '<figure><div class="mark-light">'+sample('dusk',18,true)+'</div><figcaption>18 pt</figcaption></figure>'+
@@ -919,7 +920,7 @@ function drawMarks() {
     g.globalCompositeOperation='destination-out';
     g.beginPath();
     if(template){
-      g.moveTo(61.5,44.5);g.lineTo(49.5,68.5);g.lineTo(73.5,68.5);g.closePath();
+      g.moveTo(61.5,40.5);g.lineTo(46.5,70.5);g.lineTo(76.5,70.5);g.closePath();
     }else{
       const cutouts=variant||baseCutouts;
       const [tip,left,right]=cutouts.triangle;

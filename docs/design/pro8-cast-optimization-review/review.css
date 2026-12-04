@@ -222,6 +222,7 @@ h1{font-size:30px;margin:6px 0 18px}
 .dusk-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:24px}
 .dusk-grid figure{display:grid;justify-items:center;align-content:start;gap:10px;margin:0;padding:14px 10px 12px;
   border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.dusk-grid .dusk-selected{border-color:#96dacc;background:#20323b}
 .dusk-grid canvas{border-radius:24%}
 .dusk-grid figcaption{font-size:18px;font-weight:650}
 .dusk-grid p{font-size:13px;color:var(--muted);text-align:center;margin:0;min-height:2.8em}
