@@ -885,7 +885,7 @@ function duskBody() {
     '<figure><div class="mark-dark">'+sample('dusk',16,true)+'</div><figcaption>16 pt</figcaption></figure>'+
     '<figure><div class="mark-light mark-enlarged">'+sample('dusk',48,true)+'</div><figcaption>放大 · 亮底</figcaption></figure>'+
     '<figure><div class="mark-dark mark-enlarged">'+sample('dusk',48,true)+'</div><figcaption>放大 · 暗底</figcaption></figure>'+
-    '<p>稍宽的单色轮廓，前屏保留一枚小三角镂空。</p></div>';
+    '<p>稍宽的单色轮廓，前屏中央留一枚三角镂空。</p></div>';
 }
 function drawMarks() {
   all('canvas[data-mark]').forEach(canvas=>{
@@ -920,7 +920,14 @@ function drawMarks() {
     g.globalCompositeOperation='destination-out';
     g.beginPath();
     if(template){
-      g.moveTo(61.5,40.5);g.lineTo(46.5,70.5);g.lineTo(76.5,70.5);g.closePath();
+      const [screenX,screenY,screenWidth,screenHeight]=front;
+      const centerX=screenX+screenWidth/2;
+      const centerY=screenY+screenHeight/2;
+      const half=15;
+      g.moveTo(centerX,centerY-half);
+      g.lineTo(centerX-half,centerY+half);
+      g.lineTo(centerX+half,centerY+half);
+      g.closePath();
     }else{
       const cutouts=variant||baseCutouts;
       const [tip,left,right]=cutouts.triangle;
