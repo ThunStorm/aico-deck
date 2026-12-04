@@ -24,11 +24,18 @@ const icons = {
   deck: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   mac: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="m8 10 2 2-2 2m5 0h3m-7 7h6m-3-4v4"/>',
   app: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18m-7 8 3-3-3-3m3 3h-7"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  back: '<path d="m12 5-7 7 7 7M5 12h14"/>',
+  desktop: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  maximize: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5m3-8 3-3m-3 0h3v3"/>',
+  restore: '<rect x="3" y="8" width="13" height="12" rx="2"/><path d="M8 4h12v12"/>',
+  sleep: '<path d="M20 15a8 8 0 0 1-11-11 8 8 0 1 0 11 11Z"/>',
+  restart: '<path d="M4 12a8 8 0 1 1 2 5m-2-5V6m0 6h6"/>',
+  power: '<path d="M12 3v9m5-7a8 8 0 1 1-10 0"/>',
   hide: '<path d="m5 15 7-7 7 7"/>'
 };
-function icon(el,key) {
-  el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[key] + '</svg>';
-}
+const iconMarkup=key=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[key]+'</svg>';
+function icon(el,key) { el.innerHTML=iconMarkup(key); }
 all('[data-icon]').forEach(el => icon(el,el.dataset.icon));
 const deckApps={
   'com.apple.finder':'Finder',
@@ -69,7 +76,6 @@ function setImmersiveTop(next) {
 const notices = {
   waiting: ['正在切换来源', '收到当前来源的首帧后，鼠标和键盘恢复。', '演示首帧'],
   recover: ['USB 连接已断开', '重新连接后，可继续观看与操作。输入已释放。', '重新连接'],
-  watch: ['仅观看', '画面可缩放与平移。要操作 Mac，请恢复控制。', '恢复控制'],
   permission: ['Mac 辅助功能未授权', '仍可观看。在 Mac 系统设置允许 Aico Deck Cast 后，重新连接。', '查看 Mac 状态'],
   screen: ['Mac 录屏未授权', '在 Mac 系统设置允许屏幕与系统音频录制后，开始投屏。', '查看 Mac 状态'],
   focus: ['Mac 编辑焦点已变更', '请在投屏中重新点选编辑位置。之前的输入已停止。', '返回画面选焦点'],
@@ -77,6 +83,11 @@ const notices = {
   legacy: ['Mac 端支持兼容输入', '鼠标和旧版快捷键仍可用。双端升级可启用实时编辑。', '打开手动文本'],
   move: ['未能移入扩展屏', '原来源仍在使用。检查 Mac 主屏、辅助功能和选中窗口后可重试。', '切换来源']
 };
+const watchAvailable=()=>!['waiting','recover','permission','screen'].includes(state.scenario);
+function toggleWatch() {
+  if(!watchAvailable()) return;
+  setScenario(state.scenario==='watch' ? state.beforeWatch||'live' : 'watch');
+}
 const allowsControl = () => !['waiting','recover','watch','permission','screen'].includes(state.scenario);
 function sizeStage() {
   const video = find('picture');
@@ -229,6 +240,8 @@ function render() {
     button.disabled = !allowsControl();
     if (name !== 'mode') button.classList.toggle('is-active',state[name]);
   }
+  find('watchBadge').hidden=state.scenario!=='watch';
+  refreshControlValues();
   const notice = find('notice');
   const details = notices[state.needsReview && state.scenario === 'live' ? 'timeout' : state.scenario];
   notice.hidden = !details;
@@ -242,6 +255,7 @@ function render() {
   sizeStage();
 }
 function setScenario(value) {
+  if(value==='watch' && state.scenario!=='watch') state.beforeWatch=state.scenario;
   state.scenario = value;
   find('scenario').value = value;
   if (value !== 'live') {
@@ -285,7 +299,7 @@ function switchSource(mode, label) {
   closeKeyboard();
   state.mode = mode; state.source = label;
   defaultView();
-  document.querySelector('.titlebar span:last-child').textContent = label;
+  find('sourceTitle').textContent=label;
   find('written').textContent = '';
   state.initialized = false;
   setScenario('waiting');
@@ -352,6 +366,14 @@ document.addEventListener('click',event => {
   if (button.dataset.drawer) showDrawer(button.dataset.drawer);
   if (button.dataset.system) { state.tab=button.dataset.system; page('system'); }
   if (button.dataset.source) { find('drawer').hidden=true; switchSource(button.dataset.source,button.textContent); }
+  if (button.id==='watchToggle') toggleWatch();
+  if (button.dataset.mac && allowsControl()) {
+    find('macActionStatus').textContent='已选择「'+button.textContent+'」';
+  }
+  if (button.dataset.power && allowsControl()) {
+    state.pendingPower=button.textContent;
+    showDrawer('Mac 确认');
+  }
   if (button.dataset.copy) find('clipboardStatus').textContent = '原型演示 · '+button.dataset.copy;
   if (button.dataset.quality) { state.quality=button.dataset.quality; refreshControlValues(); }
   if (button.dataset.word) commit(button.dataset.word);
@@ -625,6 +647,7 @@ function renderShortcuts() {
     el.title=(label?label+' · ':'')+name;
     el.setAttribute('aria-label','快捷键 '+(slot+1)+' · '+el.title);
     el.disabled=(action==='sound'&&['waiting','recover','screen'].includes(state.scenario)) ||
+      (action==='watch'&&!watchAvailable())||
       (action.startsWith('app:')&&(!appOptions[action]||!allowsControl()));
     el.classList.toggle('is-active',(action==='watch'&&state.scenario==='watch')||(action==='sound'&&!state.sound));
     const glyph=el.querySelector('i');
@@ -633,8 +656,9 @@ function renderShortcuts() {
 }
 function runShortcut(index) {
   const {action}=shortcuts[index];
-  const destinations={source:'来源',quality:'画质',diagnose:'诊断',watch:'仅观看',mac:'Mac 操作'};
+  const destinations={source:'来源',quality:'画质',diagnose:'诊断',mac:'Mac 操作'};
   if(action==='sound') {state.sound=!state.sound;renderShortcuts();refreshControlValues();}
+  else if(action==='watch') toggleWatch();
   else if(destinations[action]) showDrawer(destinations[action]);
   else if(action==='deck') {state.tab='deck';page('system');}
   else if(appOptions[action]&&allowsControl()) {
@@ -674,7 +698,12 @@ function soundControls() {
 }
 function refreshControlValues() {
   const status=find('centerStatus');
-  if(status) status.textContent=state.source+' · USB · '+state.quality;
+  if(status) status.textContent=state.source+' · USB · '+state.quality+(state.scenario==='watch'?' · 仅观看':'');
+  const watch=find('watchToggle');
+  if(watch) {
+    watch.setAttribute('aria-checked',state.scenario==='watch');
+    watch.disabled=!watchAvailable();
+  }
   all('#drawer [data-quality]').forEach(key=>key.setAttribute('aria-pressed',key.dataset.quality===state.quality));
   const sound=find('soundToggle');
   if(sound) {
@@ -691,16 +720,30 @@ function controlCenter() {
   return '<p id="centerStatus" class="statusline">'+state.source+' · USB · '+state.quality+'</p><div class="control-grid">'+
     section('画面',button('切换来源','class="wide" data-drawer="来源"')+tiles(qualityButtons()))+
     section('声音',soundControls())+
-    section('输入与显示',tiles(drawerButton('仅观看'),drawerButton('键盘／剪贴板'),drawerButton('Mac 操作'),drawerButton('工具设置')))+
+    section('输入与显示',
+      button('<span>仅观看</span><span class="switch-track" aria-hidden="true"></span>',
+        'id="watchToggle" class="switch-row" role="switch" aria-checked="'+(state.scenario==='watch')+'"')+
+      tiles(drawerButton('键盘／剪贴板'),drawerButton('Mac 操作'),drawerButton('工具设置')))+
     section('连接与快捷键',tiles(drawerButton('编辑快捷栏'),drawerButton('诊断'),
       button('Control Deck','data-system="deck"'),button('连接状态','data-system="connection"')))+
     '</div>';
+}
+function macActions() {
+  const tile=(label,key,power=false)=>button(iconMarkup(key)+'<span>'+label+'</span>',
+    'class="mac-tile" '+(power?'data-power=':'data-mac=')+'"'+key+'"'+(allowsControl()?'':' disabled'));
+  const group=(label,tiles,compact=false)=>'<section class="mac-action-group"><h3>'+label+'</h3>'+
+    '<div class="drawer-grid'+(compact?' mac-grid-three':'')+'">'+tiles+'</div></section>';
+  return group('桌面',tile('调度中心','deck')+tile('显示桌面','desktop'))+
+    group('窗口',tile('最大化','maximize')+tile('恢复大小','restore'))+
+    group('电源',tile('睡眠','sleep',true)+tile('重启','restart',true)+tile('关机','power',true),true)+
+    '<p class="mac-action-status" id="macActionStatus" aria-live="polite">'+
+    (allowsControl()?'':'恢复 Mac 控制后可使用这些操作。')+'</p>';
 }
 function showDrawer(title,slot=0) {
   releaseMouse();
   const drawer = find('drawer');
   drawer.classList.toggle('control-center',title==='操作中心');
-  const top = '<div class="rail"><h2>'+title+'</h2>'+button('关闭','id="closeDrawer"')+'</div>';
+  const top='<div class="rail"><h2>'+title+'</h2>'+button(iconMarkup('close'),'id="closeDrawer" class="nav-chrome nav-close" aria-label="关闭" title="关闭"')+'</div>';
   let body;
   switch (title) {
     case '操作中心':
@@ -713,13 +756,11 @@ function showDrawer(title,slot=0) {
     case '声音':
       body=soundControls();break;
     case 'Mac 操作':
-      body='<div class="drawer-stack">'+['调度中心','显示桌面','窗口最大化','恢复窗口','睡眠、重启与关机…'].map(label=>button(label,'class="row" data-drawer="Mac 确认"')).join('')+'</div>';break;
+      body=macActions();break;
     case 'Mac 确认':
-      body='<p>涉及电源的操作等待 Mac 本机确认。</p>'+button('取消','data-drawer="Mac 操作"');break;
+      body='<p>在 Mac 本机确认「'+(state.pendingPower||'电源操作')+'」。</p>';break;
     case '诊断':
       body='<p>USB 已连接　·　标准档</p><dl><dt>实显</dt><dd>30 FPS（原型示例）</dd><dt>输入队列</dt><dd>0 项</dd><dt>连接与来源</dt><dd>当前会话 · 当前来源</dd></dl>';break;
-    case '仅观看':
-      body='<p>关闭对 Mac 的键鼠控制。</p>'+button(state.scenario==='watch'?'恢复控制':'启用仅观看','id="watchToggle"');break;
     case '工具设置':
       body='<label class="tool-top" for="toolTopMode">沉浸态顶部快捷栏<select id="toolTopMode">'+topModeOptions()+'</select></label><p>此设置只在沉浸态生效。快捷栏按画面比例布局，并避开系统手势区。</p><p>四指切换待 X08A 实测，目前可用 Dock 的模式按钮。</p>';break;
     case '编辑快捷栏':
@@ -729,10 +770,12 @@ function showDrawer(title,slot=0) {
     case '旧版兼容':
       body='<p>一次发送手动文本。焦点变化或结果未确认时请检查远端。</p><input aria-label="兼容文本">'+button('发送到 Mac','id="legacySend"');break;
   }
-  let footer=button('返回','data-drawer="操作中心" aria-label="返回操作中心"');
-  if(title==='操作中心') footer=button('退出投屏','data-system="connection"');
-  if(title==='编辑快捷栏') footer=button('保存','type="submit" form="shortcutForm"')+
-    button('恢复默认','id="resetShortcuts" type="button"')+footer;
+  const previousPage=title==='Mac 确认'?'Mac 操作':'操作中心';
+  let footer=button(iconMarkup('back')+'<span>返回</span>',
+    'class="nav-chrome nav-back" data-drawer="'+previousPage+'" aria-label="返回'+previousPage+'"');
+  if(title==='操作中心') footer=button('退出投屏','class="footer-action" data-system="connection"');
+  if(title==='编辑快捷栏') footer=button('保存','class="footer-action" type="submit" form="shortcutForm"')+
+    button('恢复默认','class="footer-action" id="resetShortcuts" type="button"')+footer;
   drawer.innerHTML=top+'<div class="drawer-content">'+body+'</div><div class="drawer-footer">'+footer+'</div>';
   drawer.hidden=false;
   find('closeDrawer').onclick=()=>{drawer.hidden=true;find('dock').querySelector('[data-action="menu"]').focus({preventScroll:true});};
@@ -760,7 +803,7 @@ function showDrawer(title,slot=0) {
   if(find('volume'))find('volume').oninput=event=>{
     state.volume=Number(event.target.value);refreshControlValues();
   };
-  if(find('watchToggle'))find('watchToggle').onclick=()=>{drawer.hidden=true;setScenario(state.scenario==='watch'?'live':'watch');};
+  refreshControlValues();
   if(find('legacySend'))find('legacySend').onclick=()=>{drawer.hidden=true;setScenario('timeout');};
 }
 const consoleTabs=[['connection','连接状态'],['deck','Control Deck'],['agent','Agent'],['terminal','受控终端'],['launcher','Launcher']];
@@ -800,7 +843,9 @@ function macBody() {
 const palettes={
   teal:['雾青','#15353a','#b5f3e4'],
   blue:['钴蓝','#1c3060','#dce9ff'],
-  warm:['暖瓷','#ede2cb','#33312c']
+  warm:['暖瓷','#ede2cb','#33312c'],
+  aurora:['极光','#1e2754','#f0fff8','radial-gradient(ellipse at 5% 10%, #187565, transparent 60%), linear-gradient(140deg,#234c8d 18%,#19345e 57%,#67379e 100%)','青绿 · 钴蓝 · 紫'],
+  dusk:['霞光','#342350','#fff4ea','radial-gradient(ellipse at 100% 8%, #a44365, transparent 56%), linear-gradient(145deg,#674077 12%,#39396e 56%,#284f85 100%)','珊瑚 · 梅紫 · 深蓝']
 };
 const sample=(id,size,template=false,kind='full')=>{
   const css=[template?'template':'',kind==='circle'?'mark-circle':''].filter(Boolean).join(' ');
@@ -808,10 +853,10 @@ const sample=(id,size,template=false,kind='full')=>{
 };
 function logoBody() {
   return '<h2>Logo A · 双屏</h2><p>前屏以两枚居中的几何镂空表现 AI，后屏轮廓留出断点。</p><div class="palette-line">'+
-    Object.entries(palettes).map(([id,[label,bg,ink]])=>'<figure>'+sample(id,116)+'<figcaption>'+label+'</figcaption><small>'+bg+' / '+ink+'</small></figure>').join('')+
+    Object.entries(palettes).map(([id,[label,bg,ink,,note]])=>'<figure>'+sample(id,116)+'<figcaption>'+label+'</figcaption><small>'+(note||bg+' / '+ink)+'</small></figure>').join('')+
     '</div><table class="mark-table"><thead><tr><th>使用位置</th><th>实际尺寸预览</th><th>边界与细节</th></tr></thead><tbody>'+
-    '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample('teal',48,false,'circle')+sample('teal',48,false,'adaptive')+sample('teal',24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
-    '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample('teal',80)+sample('blue',32)+sample('warm',32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
+    '<tr><th>Android Launcher / Cast</th><td><div class="mark-samples">'+sample('aurora',48,false,'circle')+sample('dusk',48,false,'adaptive')+sample('aurora',24,false,'adaptive')+'</div></td><td>圆形 / 圆角方形 · 前景居中 · 24 dp 实心</td></tr>'+
+    '<tr><th>Mac App / Dock</th><td><div class="mark-samples">'+sample('aurora',80)+sample('aurora',32)+sample('dusk',32)+'</div></td><td>主图形加大 · 两枚镂空</td></tr>'+
     '<tr><th>Mac 菜单栏</th><td><div class="mark-samples"><div class="mark-light">'+sample('teal',18,true)+
     '</div><div class="mark-dark">'+sample('teal',16,true)+'</div></div></td><td>18 / 16 pt 单色模板 · 前屏实心</td></tr></tbody></table>'+
     '<p><a href="logo.md">图标构造、配色与平台规范 ↗</a></p>';
@@ -824,7 +869,7 @@ function drawMarks() {
     g.clearRect(0,0,100,100);
     const template=canvas.classList.contains('template');
     const simple=template||canvas.width<32;
-    const [,background,foreground]=palettes[canvas.dataset.mark] || palettes.teal;
+    const [,background,foreground,gradient]=palettes[canvas.dataset.mark] || palettes.teal;
     if(['adaptive','circle'].includes(canvas.dataset.iconKind)) {
       // Fit within Android's 66/108 foreground safe zone, with space for the circle mask.
       g.translate(14,14);
@@ -832,6 +877,7 @@ function drawMarks() {
     }
     const ink=template?(canvas.closest('.mark-light')?'#141c1d':'#f4f8f7'):foreground;
     canvas.style.backgroundColor=template?'transparent':background;
+    canvas.style.backgroundImage=template?'none':gradient||'none';
     g.strokeStyle=ink;g.fillStyle=ink;
     g.lineWidth=simple?7:6;g.lineCap='round';g.lineJoin='round';
     g.beginPath();
