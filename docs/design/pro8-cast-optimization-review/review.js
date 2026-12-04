@@ -143,8 +143,7 @@ function sizeStage() {
   drawer.style.top=drawerTop+'px';
   drawer.style.right=(vertical?Math.max(96,state.width-dx+8):96)+'px';
   const drawerBottom=dy>available/2&&!vertical?available-dy+8:Math.max(state.bottom+8,38);
-  drawer.style.bottom=state.height-available+drawerBottom+'px';
-  drawer.style.maxHeight=Math.max(120,available-drawerTop-drawerBottom)+'px';
+  drawer.style.maxHeight=Math.max(0,available-drawerTop-drawerBottom)+'px';
   find('geometry').textContent = width+' × '+height+' · '+anchor+' · x '+left+', y '+y;
   find('guideLayer').querySelector('.top').style.height = state.top+'px';
   find('guideLayer').querySelector('.top').hidden = !state.top;
@@ -653,10 +652,9 @@ function shortcutForm() {
     return '<div class="shortcut-row"><label for="shortcut-action-'+i+'">快捷键 '+(i+1)+'</label>'+
       '<select id="shortcut-action-'+i+'">'+option('empty','留空',action)+
       '<optgroup label="Cast 与 Mac">'+builtins+'</optgroup><optgroup label="Control Deck 应用 · 原型示例">'+apps+missing+'</optgroup></select>'+
-      '<input id="shortcut-label-'+i+'" aria-label="快捷键 '+(i+1)+' 的显示名" maxlength="4" placeholder="显示名（选填，最多 4 字）"></div>';
+      '<input id="shortcut-label-'+i+'" aria-label="快捷键 '+(i+1)+' 的显示名" maxlength="4" placeholder="短名（选填）"></div>';
   }).join('');
-  return '<p class="shortcut-hint">留空位置自动收起，可在这里重新分配。</p><form id="shortcutForm">'+fields+
-    '<div class="shortcut-actions"><button type="submit">保存</button><button id="resetShortcuts" type="button">恢复默认</button></div></form>';
+  return '<p class="shortcut-hint">留空位置自动收起，可在这里重新分配。</p><form id="shortcutForm" class="drawer-stack">'+fields+'</form>';
 }
 function saveShortcutSettings() {
   shortcuts=shortcuts.map((_,i)=>({action:find('shortcut-action-'+i).value,label:find('shortcut-label-'+i).value.trim()}));
@@ -696,7 +694,7 @@ function controlCenter() {
     section('输入与显示',tiles(drawerButton('仅观看'),drawerButton('键盘／剪贴板'),drawerButton('Mac 操作'),drawerButton('工具设置')))+
     section('连接与快捷键',tiles(drawerButton('编辑快捷栏'),drawerButton('诊断'),
       button('Control Deck','data-system="deck"'),button('连接状态','data-system="connection"')))+
-    '</div><div class="control-footer">'+button('退出投屏','data-system="connection"')+'</div>';
+    '</div>';
 }
 function showDrawer(title,slot=0) {
   releaseMouse();
@@ -708,14 +706,14 @@ function showDrawer(title,slot=0) {
     case '操作中心':
       body=controlCenter();break;
     case '来源':
-      body='<input id="searchSource" placeholder="搜索显示器或应用窗口" aria-label="搜索来源"><div id="sourceRows">'+
+      body='<input id="searchSource" placeholder="搜索显示器或应用窗口" aria-label="搜索来源"><div id="sourceRows" class="drawer-stack">'+
         sourceRows.map(([label,mode])=>button(label,'class="row" data-source="'+mode+'"')).join('')+'</div><small>可控窗口 · 选中后尝试移入扩展屏</small>';break;
     case '画质':
-      body=qualityButtons('class="row"');break;
+      body='<div class="drawer-grid">'+qualityButtons()+'</div>';break;
     case '声音':
       body=soundControls();break;
     case 'Mac 操作':
-      body=['调度中心','显示桌面','窗口最大化','恢复窗口','睡眠、重启与关机…'].map(label=>button(label,'class="row" data-drawer="Mac 确认"')).join('');break;
+      body='<div class="drawer-stack">'+['调度中心','显示桌面','窗口最大化','恢复窗口','睡眠、重启与关机…'].map(label=>button(label,'class="row" data-drawer="Mac 确认"')).join('')+'</div>';break;
     case 'Mac 确认':
       body='<p>涉及电源的操作等待 Mac 本机确认。</p>'+button('取消','data-drawer="Mac 操作"');break;
     case '诊断':
@@ -723,18 +721,22 @@ function showDrawer(title,slot=0) {
     case '仅观看':
       body='<p>关闭对 Mac 的键鼠控制。</p>'+button(state.scenario==='watch'?'恢复控制':'启用仅观看','id="watchToggle"');break;
     case '工具设置':
-      body='<label class="tool-top" for="toolTopMode">沉浸态顶部快捷栏<select id="toolTopMode">'+topModeOptions()+'</select></label><p>只在沉浸态生效，位置仍避开系统手势区。</p><p>工具位置随画面比例自动布局。</p><p>四指切换待 X08A 实测。可使用 Dock 模式按钮。</p><p>输入灵敏度、滚动方向、辅助菜单与剪贴板沿用现有位置。</p>';break;
+      body='<label class="tool-top" for="toolTopMode">沉浸态顶部快捷栏<select id="toolTopMode">'+topModeOptions()+'</select></label><p>此设置只在沉浸态生效。快捷栏按画面比例布局，并避开系统手势区。</p><p>四指切换待 X08A 实测，目前可用 Dock 的模式按钮。</p>';break;
     case '编辑快捷栏':
       body=shortcutForm();break;
     case '键盘／剪贴板':
-      body='<p>剪贴板默认关闭。启用后可显式选择传输方向。</p><label><input type="checkbox" id="enableClipboard" '+(state.clipboard?'checked':'')+'> 启用剪贴板</label><p>'+button('发送到 Mac',state.clipboard?'data-copy="发送到 Mac"':'disabled')+' '+button('从 Mac 获取',state.clipboard?'data-copy="从 Mac 获取"':'disabled')+'</p><p id="clipboardStatus" aria-live="polite"></p>';break;
+      body='<p>剪贴板默认关闭。启用后可显式选择传输方向。</p><label class="drawer-toggle"><input type="checkbox" id="enableClipboard" '+(state.clipboard?'checked':'')+'> 启用剪贴板</label><div class="drawer-grid">'+button('发送到 Mac',state.clipboard?'data-copy="发送到 Mac"':'disabled') +button('从 Mac 获取',state.clipboard?'data-copy="从 Mac 获取"':'disabled')+'</div><p id="clipboardStatus" aria-live="polite"></p>';break;
     case '旧版兼容':
-      body='<p>一次发送手动文本。焦点变化或结果未确认时请检查远端。</p><input aria-label="兼容文本"><p>'+button('发送到 Mac','id="legacySend"')+'</p>';break;
+      body='<p>一次发送手动文本。焦点变化或结果未确认时请检查远端。</p><input aria-label="兼容文本">'+button('发送到 Mac','id="legacySend"');break;
   }
-  drawer.innerHTML=top+body+(title==='操作中心'?'':button('返回操作中心','data-drawer="操作中心"'));
+  let footer=button('返回','data-drawer="操作中心" aria-label="返回操作中心"');
+  if(title==='操作中心') footer=button('退出投屏','data-system="connection"');
+  if(title==='编辑快捷栏') footer=button('保存','type="submit" form="shortcutForm"')+
+    button('恢复默认','id="resetShortcuts" type="button"')+footer;
+  drawer.innerHTML=top+'<div class="drawer-content">'+body+'</div><div class="drawer-footer">'+footer+'</div>';
   drawer.hidden=false;
-  find('closeDrawer').onclick=()=>{drawer.hidden=true;find('dock').querySelector('[data-action="menu"]').focus();};
-  find('closeDrawer').focus();
+  find('closeDrawer').onclick=()=>{drawer.hidden=true;find('dock').querySelector('[data-action="menu"]').focus({preventScroll:true});};
+  find('closeDrawer').focus({preventScroll:true});
   if(find('shortcutForm')){
     shortcuts.forEach(({label},i)=>{find('shortcut-label-'+i).value=label;});
     find('shortcutForm').onsubmit=event=>{event.preventDefault();saveShortcutSettings();};
@@ -841,8 +843,8 @@ function drawMarks() {
     if(simple)return;
     g.globalCompositeOperation='destination-out';
     g.beginPath();
-    g.moveTo(50,38);g.lineTo(38,72);g.lineTo(61,72);g.closePath();
-    g.moveTo(60,41);g.lineTo(73,41);g.lineTo(87,73);g.lineTo(74,73);g.closePath();
+    g.moveTo(51,42);g.lineTo(39,77);g.lineTo(61,77);g.closePath();
+    g.moveTo(57,42);g.lineTo(73,42);g.lineTo(83,77);g.lineTo(67,77);g.closePath();
     g.fill();
     g.globalCompositeOperation='source-over';
   });
