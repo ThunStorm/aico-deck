@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import AppKit
 import ApplicationServices
 import CoreAudio
@@ -103,9 +104,15 @@ final class MacCastActions {
     }
 
     static func showPowerDialog(restart: Bool) -> Bool {
+        performPowerEvent(restart ? kAEShowRestartDialog : kAEShowShutdownDialog)
+    }
+
+    static func requestSleep() -> Bool { performPowerEvent(kAESleep) }
+
+    private static func performPowerEvent(_ eventID: AEEventID) -> Bool {
         let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.loginwindow")
         let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
-            eventID: AEEventID(restart ? kAEShowRestartDialog : kAEShowShutdownDialog),
+            eventID: eventID,
             targetDescriptor: target, returnID: AEReturnID(kAutoGenerateReturnID),
             transactionID: AETransactionID(kAnyTransactionID))
         do {
@@ -302,6 +309,87 @@ final class MacCastActions {
         let skipped = entries.count - restored
         return skipped == 0 ? "已恢复 \(restored) 个窗口" :
             "已恢复 \(restored) 个窗口，\(skipped) 个无法匹配或移动（应用、窗口或显示器已变化）"
+    }
+
+    struct MovedWindow {
+        let id: CGWindowID
+        let owner: pid_t
+        let element: AXUIElement
+        let original: CGRect
+        let placed: CGRect
+        let display: CGDirectDisplayID
+
+        @MainActor func restore() {
+            guard let live = CastSource.windowBounds(id, owner: owner),
+                  let current = MacCastActions.frame(element),
+                  MacCastActions.closeFrame(live, current),
+                  MacCastActions.closeFrame(current, placed) else { return }
+            _ = MacCastActions.setFrame(original, on: element)
+        }
+    }
+
+    static func closeFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX-b.minX) <= 2 && abs(a.minY-b.minY) <= 2 &&
+            abs(a.width-b.width) <= 2 && abs(a.height-b.height) <= 2
+    }
+
+    func moveSelectedWindow(_ window: SCWindow, to display: CGDirectDisplayID, usable: CGRect) throws -> MovedWindow {
+        guard AXIsProcessTrusted(), !usable.isEmpty,
+              let owner = window.owningApplication?.processID,
+              let live = CastSource.windowBounds(window.windowID, owner: owner) else {
+            throw CastError("窗口不可用或 Mac 未授权")
+        }
+        let application = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(application, 0.12)
+        let windows = Self.attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let matches = windows.filter { candidate in Self.frame(candidate).map { Self.closeFrame($0, live) } == true }
+        guard matches.count == 1, let element = matches.first, let original = Self.frame(element) else {
+            throw CastError("无法唯一定位选中的窗口")
+        }
+        let proportion = min(1, usable.width/original.width, usable.height/original.height)
+        let fit = CGSize(width: floor(original.width*proportion), height: floor(original.height*proportion))
+        func position(_ size: CGSize) -> CGPoint {
+            CGPoint(x: usable.minX + max(0,(usable.width-size.width)/2),
+                    y: usable.minY + max(0,(usable.height-size.height)/2))
+        }
+        func rollback() {
+            if let actual = Self.frame(element), let observed = CastSource.windowBounds(window.windowID, owner: owner),
+               Self.closeFrame(actual, observed) {
+                _ = Self.setFrame(original, on: element)
+            }
+        }
+        guard Self.setPosition(position(fit), on: element) else {
+            rollback()
+            throw CastError("应用拒绝将窗口移入扩展屏")
+        }
+        // Some applications clamp one or both dimensions. Use the measured result
+        // if it fits; fall back to the original ratio when it exceeds the work area.
+        _ = Self.setSize(usable.size, on: element)
+        if let measured = Self.frame(element), measured.width > usable.width+2 || measured.height > usable.height+2 {
+            _ = Self.setSize(fit, on: element)
+        }
+        guard let resized = Self.frame(element), Self.setPosition(position(resized.size), on: element),
+              let placed = Self.frame(element),
+              usable.insetBy(dx: -2, dy: -2).contains(placed),
+              let observed = CastSource.windowBounds(window.windowID, owner: owner),
+              Self.closeFrame(observed, placed) else {
+            rollback()
+            throw CastError("无法将窗口安全放入独立扩展屏")
+        }
+        return MovedWindow(id: window.windowID, owner: owner, element: element,
+                           original: original, placed: placed, display: display)
+    }
+
+    private static func setPosition(_ value: CGPoint, on window: AXUIElement) -> Bool {
+        var point = value
+        guard let position = AXValueCreate(.cgPoint, &point) else { return false }
+        return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success
+    }
+
+    private static func setSize(_ value: CGSize, on window: AXUIElement) -> Bool {
+        var size = value
+        guard let dimensions = AXValueCreate(.cgSize, &size) else { return false }
+        return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, dimensions) == .success
     }
 
     private static func setFrame(_ frame: CGRect, on window: AXUIElement) -> Bool {

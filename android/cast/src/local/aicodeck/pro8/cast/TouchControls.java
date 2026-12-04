@@ -13,24 +13,27 @@ final class TouchControls implements View.OnTouchListener {
     static final int RELEASE_ALL = 8, REL_MOVE = 9, REL_TAP = 10, REL_RIGHT = 11,
         REL_MIDDLE = 12, REL_DOUBLE = 13, REL_DOWN = 14, REL_UP = 15, REL_SCROLL = 16;
     static final int DIRECT = 0, TRACKPAD = 1, MOUSE = 2;
-    private static final int IDLE = 0, PENDING = 1, DRAG = 2, WHEEL = 3, CONSUMED = 4;
+    private static final int IDLE = 0, PENDING = 1, DRAG = 2, WHEEL = 3, CONSUMED = 4, TWO = 5, VIEW = 6;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final CastViewport viewport;
     private final Sender sender;
     private final int slop;
-    private final Runnable longPress;
+    private final Runnable longPress, viewportChanged;
 
     private boolean enabled;
     private int mode, inputMode;
     private float sensitivity = 1, wheelSpeed = 1;
     private int wheelDirection = 1;
     private boolean locked;
+    private float distance;
+    private int firstPointer, secondPointer;
     private float travelX, travelY, moveX, moveY;
     private float startX, startY, x, y, midpointX, midpointY, scrollX, scrollY;
 
-    TouchControls(View view, CastViewport viewport, Sender sender) {
+    TouchControls(View view, CastViewport viewport, Sender sender, Runnable viewportChanged) {
         this.viewport = viewport;
         this.sender = sender;
+        this.viewportChanged = viewportChanged;
         slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         longPress = () -> {
             if (mode == PENDING && enabled) {
@@ -50,6 +53,7 @@ final class TouchControls implements View.OnTouchListener {
     }
 
     boolean locked() { return locked; }
+    boolean gesturing() { return mode != IDLE; }
 
     void mouseButton(int action) {
         if (!enabled || inputMode != MOUSE) return;
@@ -75,7 +79,7 @@ final class TouchControls implements View.OnTouchListener {
     }
 
     @Override public boolean onTouch(View ignored, MotionEvent event) {
-        if (!enabled) return false;
+
         x = event.getX();
         y = event.getY();
         if (!viewport.contains(x, y) || (event.getPointerCount() == 2 &&
@@ -91,7 +95,7 @@ final class TouchControls implements View.OnTouchListener {
                 startY = moveY = y;
                 travelX = travelY = 0;
                 mode = PENDING;
-                if (inputMode != MOUSE) handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                if (enabled && inputMode != MOUSE) handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (mode == IDLE || mode == CONSUMED) break;
@@ -106,13 +110,16 @@ final class TouchControls implements View.OnTouchListener {
                     mode = CONSUMED;
                     break;
                 }
-                mode = WHEEL;
+                mode = TWO;
+                firstPointer = event.getPointerId(0);
+                secondPointer = event.getPointerId(1);
+                distance = distance(event, 0, 1);
                 midpointX = (event.getX(0) + event.getX(1)) / 2;
                 midpointY = (event.getY(0) + event.getY(1)) / 2;
                 scrollX = scrollY = 0;
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (mode == PENDING && Math.hypot(x - startX, y - startY) > slop) {
+                if (enabled && mode == PENDING && Math.hypot(x - startX, y - startY) > slop) {
                     handler.removeCallbacks(longPress);
                     if (inputMode == DIRECT) send(DOWN, startX, startY);
                     mode = DRAG;
@@ -131,29 +138,15 @@ final class TouchControls implements View.OnTouchListener {
                         moveY = y;
                     }
                 }
-                if (mode == WHEEL && event.getPointerCount() == 2) {
-                    float mx = (event.getX(0) + event.getX(1)) / 2;
-                    float my = (event.getY(0) + event.getY(1)) / 2;
-                    scrollX += (mx - midpointX) * wheelSpeed * wheelDirection;
-                    scrollY += (my - midpointY) * wheelSpeed * wheelDirection;
-                    int dx = (int) scrollX, dy = (int) scrollY;
-                    if (dx != 0 || dy != 0) {
-                        if (inputMode == DIRECT) sender.send(SCROLL, viewport.x(mx), viewport.y(my), dx, dy);
-                        else relative(REL_SCROLL, dx, dy);
-                        scrollX -= dx;
-                        scrollY -= dy;
-                    }
-                    midpointX = mx;
-                    midpointY = my;
-                }
+                if (mode == TWO || mode == WHEEL || mode == VIEW) moveTwo(event);
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 reset(true);
                 mode = CONSUMED;
                 break;
             case MotionEvent.ACTION_UP:
-                if (mode == PENDING && inputMode == DIRECT) send(TAP, x, y);
-                if (mode == PENDING && inputMode == TRACKPAD) relative(REL_TAP, 0, 0);
+                if (enabled && mode == PENDING && inputMode == DIRECT) send(TAP, x, y);
+                if (enabled && mode == PENDING && inputMode == TRACKPAD) relative(REL_TAP, 0, 0);
                 if (mode == DRAG && inputMode == DIRECT) send(UP, x, y);
                 handler.removeCallbacks(longPress);
                 mode = IDLE;
@@ -165,6 +158,45 @@ final class TouchControls implements View.OnTouchListener {
                 break;
         }
         return true;
+    }
+
+    private static float distance(MotionEvent event, int a, int b) {
+        return (float) Math.hypot(event.getX(a)-event.getX(b), event.getY(a)-event.getY(b));
+    }
+
+    private void moveTwo(MotionEvent event) {
+        int a = event.findPointerIndex(firstPointer), b = event.findPointerIndex(secondPointer);
+        if (a < 0 || b < 0 || event.getPointerCount() != 2) {
+            reset(true);
+            mode = CONSUMED;
+            return;
+        }
+        float mx = (event.getX(a) + event.getX(b)) / 2;
+        float my = (event.getY(a) + event.getY(b)) / 2;
+        float spread = distance(event, a, b);
+        if (mode == TWO) {
+            float scaleDelta = Math.abs(spread-distance);
+            float translation = (float) Math.hypot(mx-midpointX, my-midpointY);
+            if (Math.max(scaleDelta, translation) < slop) return;
+            mode = scaleDelta >= translation || viewport.zoomed() ? VIEW : WHEEL;
+        }
+        if (mode == VIEW) {
+            viewport.move(midpointX, midpointY, mx, my, distance < 1 ? 1 : spread/distance);
+            viewportChanged.run();
+        } else if (enabled) {
+            scrollX += (mx - midpointX) * wheelSpeed * wheelDirection;
+            scrollY += (my - midpointY) * wheelSpeed * wheelDirection;
+            int dx = (int) scrollX, dy = (int) scrollY;
+            if (dx != 0 || dy != 0) {
+                if (inputMode == DIRECT) sender.send(SCROLL, viewport.x(mx), viewport.y(my), dx, dy);
+                else relative(REL_SCROLL, dx, dy);
+                scrollX -= dx;
+                scrollY -= dy;
+            }
+        }
+        distance = spread;
+        midpointX = mx;
+        midpointY = my;
     }
 
     private void send(int action, float px, float py) {

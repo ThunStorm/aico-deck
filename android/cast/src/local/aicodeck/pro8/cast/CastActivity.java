@@ -14,6 +14,9 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import java.util.List;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -48,19 +51,32 @@ import org.json.JSONObject;
 
 public final class CastActivity extends Activity implements SurfaceHolder.Callback {
     private static final int OPEN_CONTROL_DECK = 1;
+    private int peakContacts, fourContactStarts;
     private FrameLayout root, videoArea;
     private CastInputPanel inputPanel;
-    private LinearLayout mousePanel;
-    private Button inputTool, keyboardTool, mouseLock;
+    private CastMousePanel mousePanel;
+    private Button inputTool, keyboardTool, modeTool;
+    private final Button[] shortcutTools = new Button[3];
+    private final String[] shortcuts = new String[3];
+    private CastDockLayout dockLayout;
+    private int systemTop, immersiveTop, paintedKeys = -1, paintedOpacity;
+    private boolean paintedVertical, mouseOpen, selectMode, switchingWindow, inlineWatch;
+    private final CastFourFinger fourFinger = new CastFourFinger();
+    private final int[] gestureIds = new int[4];
+    private final float[] gestureX = new float[4], gestureY = new float[4];
+    private boolean gestureHeld, fourFingerQualified;
+    private int intendedMode;
+    private Switch watch;
+    private LinearLayout center;
     private int inputMode, videoAreaHeight;
     private boolean composer, clipboardEnabled, clipboardPull, reverseWheel;
     private float pointerSpeed, wheelSpeed;
     private long clipboardRequest, clipboardExpires, textRequest;
-    private float mouseStartX, mouseStartY;
+    private boolean legacyReview;
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
-    private Button retry, launchTools, adjustDone, watch, quality, soundButton, macButton;
+    private Button retry, launchTools, adjustDone;
     private LinearLayout tools;
     private SharedPreferences prefs;
     private final CastViewport viewport = new CastViewport();
@@ -71,7 +87,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         blockToolTapsUntil = SystemClock.uptimeMillis() + 350;
         setToolsOpen(false);
     };
-    private boolean toolsOpen, toolLeft, sound, adjusting, choosingSource;
+    private boolean toolsOpen, sound, adjusting, choosingSource;
     private static final String[] QUALITY = {"标准", "省资源", "文字优先", "自动"};
     private static final int[] QUALITY_COMMAND = {4, 3, 7, 8};
     private boolean supported, macControl, receiverWatch, congested, reduced;
@@ -92,10 +108,18 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             acceptToken(intent.getStringExtra("token"));
         }
     };
-    private boolean active;
+    private boolean active, haveEverShown;
     private boolean awaitingUser;
     private int recoveries;
-    private long firstFrameAt, displayedGeneration;
+    private long firstFrameAt, displayedGeneration, lastClick, lastClickAt, clickGeneration;
+    private CastConnection clickConnection;
+    private CastViewport.Snapshot imeViewport, restoreViewport;
+    private long imeGeneration;
+    private int imeFullHeight;
+    private boolean imeSeen;
+    private final CastEditQueue edits = new CastEditQueue((label, review) -> {
+        if (inputPanel != null) inputPanel.focusStatus(label, review);
+    });
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
@@ -113,7 +137,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         root.setBackgroundColor(Color.BLACK);
         root.setMotionEventSplittingEnabled(false);
         prefs = getSharedPreferences("cast-ui", MODE_PRIVATE);
-        toolLeft = prefs.getBoolean("toolsLeft", false);
+        immersiveTop = prefs.getInt("immersiveDock", CastDockLayout.AUTO);
+        fourFingerQualified = prefs.getBoolean("qualifiedFourFinger", false);
         toolOpacity = prefs.getInt("toolsOpacity", 224);
         if (toolOpacity != 184 && toolOpacity != 246) toolOpacity = 224;
         sound = prefs.getBoolean("sound", true);
@@ -141,11 +166,16 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         videoArea.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP | Gravity.LEFT));
         video.setPivotX(0);
         video.setPivotY(0);
-        touch = new TouchControls(root, viewport, (action, x, y, dx, dy) -> {
-            if (session != null) session.sendTouch(action, x, y, dx, dy, displayedGeneration);
-            updateMouseLock();
-        });
+        touch = new TouchControls(root, viewport, this::sendTouch, this::renderViewport);
         root.setOnTouchListener(this::onCanvasTouch);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            if (top != systemTop) {
+                systemTop = top;
+                fitVideo();
+            }
+            return insets;
+        });
 
         panel = new LinearLayout(this);
         panel.setGravity(Gravity.CENTER);
@@ -178,18 +208,45 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         watchOnly.setGravity(Gravity.CENTER);
         watchOnly.setBackgroundColor(0xa8141821);
         FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(dp(96), dp(40), Gravity.BOTTOM | Gravity.RIGHT);
-        badge.setMargins(0, 0, dp(12), dp(8));
+        badge.setMargins(0, 0, dp(36), dp(30));
         watchOnly.setClickable(true);
         root.addView(watchOnly, badge);
 
         makeTools();
-        root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
+        root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (composer && imeViewport != null) {
+                if (root.getHeight() < imeFullHeight-dp(120)) imeSeen = true;
+                else if (imeSeen && root.getHeight() >= imeFullHeight-dp(32)) {
+                    imeSeen = false;
+                    root.post(() -> { if (composer) { hideInputPanel(); updateInput(); }});
+                }
+            }
+            fitVideo();
+        });
         videoArea.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
         setContentView(root);
         // The system can recreate a prior task on wake. Only a fresh launch may
         // start a session without a press on the reconnect button.
         awaitingUser = state != null;
         receiveLaunch(getIntent(), state == null);
+    }
+
+    private void sendTouch(int action, float x, float y, int dx, int dy) {
+        CastConnection from = session;
+        if (from == null || displayedGeneration == 0) return;
+        boolean click = action == TouchControls.TAP || action == TouchControls.REL_TAP;
+        if (click && inputPanel != null && inputPanel.live()) edits.interrupt();
+        long sent = from.sendTouch(action,x,y,dx,dy,displayedGeneration);
+        if (click && sent != 0) {
+            lastClick = sent;
+            lastClickAt = SystemClock.uptimeMillis();
+            clickGeneration = displayedGeneration;
+            clickConnection = from;
+            if (inputPanel != null && inputPanel.live()) edits.bind(from,displayedGeneration,sent);
+        } else if (action == TouchControls.DOWN || action == TouchControls.RIGHT ||
+                   action == TouchControls.REL_DOWN || action == TouchControls.REL_RIGHT) {
+            lastClick = 0;
+        }
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -248,7 +305,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         if (focused) {
             immersive();
             if (composer && inputPanel != null) inputPanel.showPendingIme();
-        } else if (touch != null) releaseInput();
+        } else if (touch != null) {
+            edits.interrupt();
+            lastClick = 0;
+            releaseInput();
+        }
     }
 
     private void immersive() {
@@ -263,7 +324,13 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void stop(int reason) {
+        edits.interrupt();
+        imeViewport = restoreViewport = null;
+        lastClick = 0;
         displayedGeneration = 0;
+        closeCenter();
+        haveEverShown = mouseOpen = selectMode = switchingWindow = false;
+        peakContacts = fourContactStarts = 0;
         choosingSource = adjusting = toolsOpen = false;
         haveViewport = false;
         dismissMenu();
@@ -289,7 +356,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showWaiting(String message) {
+        edits.interrupt();
+        imeViewport = restoreViewport = null;
+        lastClick = 0;
         touch.setEnabled(false);
+        if (!inlineWatch) closeCenter();
         hideInputPanel();
         clipboardEnabled = false;
         displayedGeneration = 0;
@@ -333,6 +404,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             videoArea.setLayoutParams(area);
         }
         viewport.layout(root.getWidth(), available, width, height);
+        placeTools();
+        if (restoreViewport != null && !inputPanelVisible() && root.getHeight() >= imeFullHeight) {
+            viewport.restore(restoreViewport);
+            restoreViewport = null;
+        }
+        renderViewport();
+    }
+
+    private void renderViewport() {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) video.getLayoutParams();
         if (params.width != width || params.height != height) {
             params.width = width;
@@ -346,41 +426,45 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void makeTools() {
-        launchTools = button("操作", () -> setToolsOpen(true));
-        launchTools.setContentDescription("打开操作中心");
-        root.addView(launchTools, new FrameLayout.LayoutParams(dp(64), dp(52)));
+        launchTools = dockButton("⋯", "展开快捷栏", () -> setToolsOpen(true));
+        root.addView(launchTools, new FrameLayout.LayoutParams(dp(48), dp(48)));
         tools = new LinearLayout(this);
-        tools.setOrientation(LinearLayout.VERTICAL);
-        tools.setPadding(dp(8), dp(6), dp(8), dp(6));
         tools.setClickable(true);
-        root.addView(tools, new FrameLayout.LayoutParams(dp(176), -2));
-        tool("收起", () -> setToolsOpen(false));
-        tool("来源", () -> {
-            if (session != null && displayedGeneration != 0) {
-                choosingSource = true;
-                session.requestSources();
-            }
+        root.addView(tools, new FrameLayout.LayoutParams(-2, -2));
+        inputTool = tool("鼠标", "mouse", () -> {
+            releaseInput();
+            mouseOpen = !mouseOpen;
+            if (mouseOpen) hideInputPanel();
+            updateInput();
         });
-        inputTool = tool("鼠标", this::chooseInput);
-        keyboardTool = tool("键盘", this::chooseKeyboard);
-        tool("视口", () -> chooseViewport());
-        quality = tool("画质", () -> chooseQuality());
-        watch = tool("仅观看", () -> configure(receiverWatch ? 2 : 1, "正在应用观看设置…"));
-        soundButton = tool("声音", this::chooseSound);
-        macButton = tool("Mac 操作", this::chooseMacAction);
-        tool("诊断", () -> openDiagnostics());
-        tool("工具设置", () -> chooseToolSettings());
-        tool("控制台", this::openDeck);
-        tool("退出投屏", this::finish);
+        keyboardTool = tool("键盘", "keyboard", () -> {
+            if (!inputAvailable()) return;
+            if (inputPanelVisible()) { hideInputPanel(); updateInput(); }
+            else openInputPanel(session != null && session.hasFocusInput());
+        });
+        tool("适应", "fit", () -> {
+            releaseInput();
+            viewport.setMode(CastViewport.FIT);
+            fitVideo();
+        });
+        modeTool = tool("扩展", "mode", this::switchMode);
+        for (int i = 0; i < shortcutTools.length; i++) {
+            final int slot = i;
+            shortcutTools[i] = tool("快捷项", "source", () -> runShortcut(slot));
+        }
+        tool("更多", "more", this::openCenter);
+        tool("收起", "hide", () -> setToolsOpen(false));
+
         adjustDone = button("完成画面调整", () -> {
             adjusting = false;
             adjustPointers = 0;
             updateTools();
         });
-        FrameLayout.LayoutParams done = new FrameLayout.LayoutParams(dp(176), dp(52),
+        FrameLayout.LayoutParams done = new FrameLayout.LayoutParams(dp(176), dp(48),
             Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        done.topMargin = dp(12);
+        done.topMargin = dp(44);
         root.addView(adjustDone, done);
+        loadShortcuts();
         placeTools();
         updateToolLabels();
         updateTools();
@@ -399,9 +483,25 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         return button;
     }
 
-    private Button tool(String title, Runnable action) {
+    private Button dockButton(String title, String description, Runnable action) {
         Button button = button(title, action);
-        tools.addView(button, new LinearLayout.LayoutParams(-1, dp(52)));
+        button.setContentDescription(description);
+        button.setTextSize(14);
+        button.setTextColor(0xffedf4f6);
+        button.setMinWidth(0);
+        button.setPadding(0, 0, 0, 0);
+        button.setSingleLine(true);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return button;
+    }
+
+    private Button tool(String title, String glyph, Runnable action) {
+        Button button = dockButton(title, title, action);
+        button.setTextSize(12);
+        button.setIncludeFontPadding(false);
+        button.setPadding(2,dp(3),2,dp(3));
+        setDockIcon(button,glyph);
+        tools.addView(button, new LinearLayout.LayoutParams(dp(54), dp(48)));
         button.setOnTouchListener((view, event) -> {
             root.removeCallbacks(hideTools);
             if (event.getActionMasked() == MotionEvent.ACTION_UP ||
@@ -410,6 +510,20 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         });
         button.setOnFocusChangeListener((view, focused) -> scheduleHide());
         return button;
+    }
+
+    private void setDockIcon(Button button, String glyph) {
+        button.setCompoundDrawablesWithIntrinsicBounds(null,new CastDockGlyph(dp(19),glyph),null,null);
+        button.setCompoundDrawablePadding(dp(1));
+    }
+
+    private GradientDrawable dockBackground(float topLeft, float topRight, float bottomRight, float bottomLeft) {
+        GradientDrawable background = new GradientDrawable();
+        float[] radii = {topLeft, topLeft, topRight, topRight, bottomRight, bottomRight, bottomLeft, bottomLeft};
+        background.setColor(toolOpacity << 24 | 0x263e49);
+        background.setCornerRadii(radii);
+        background.setStroke(dp(1), 0x807091a0);
+        return background;
     }
 
     private void setToolsOpen(boolean value) {
@@ -421,24 +535,64 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void scheduleHide() {
         if (root == null) return;
         root.removeCallbacks(hideTools);
-        if (toolsOpen && displayedGeneration != 0 && sourcesDialog == null && !choosingSource &&
-            !tools.hasFocus() && !getSystemService(AccessibilityManager.class).isTouchExplorationEnabled()) {
-            root.postDelayed(hideTools, 3000);
+        if (toolsOpen && dockLayout != null && !dockLayout.inBlack && displayedGeneration != 0 &&
+            sourcesDialog == null && !choosingSource && !inputPanelVisible() && !mouseOpen &&
+            !touch.gesturing() && !tools.hasFocus() &&
+            !getSystemService(AccessibilityManager.class).isTouchExplorationEnabled()) {
+            root.postDelayed(hideTools, 4000);
         }
     }
 
     private void placeTools() {
-        int side = toolLeft ? Gravity.LEFT : Gravity.RIGHT;
-        for (View view : new View[] { launchTools, tools }) {
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
-            params.gravity = side | Gravity.CENTER_VERTICAL;
-            params.setMargins(dp(8), 0, dp(8), 0);
-            view.setLayoutParams(params);
+        if (root.getWidth() <= 0 || videoAreaHeight <= 0) return;
+        int safeTop = safeTop();
+        int safeBottom = inputPanelVisible() ? 0 : dp(23);
+        int pictureW = width <= 0 || height <= 0 ? root.getWidth()
+            : Math.round(width * Math.min((float)root.getWidth()/width, (float)videoAreaHeight/height));
+        int pictureH = width <= 0 || height <= 0 ? videoAreaHeight
+            : Math.round(height * Math.min((float)root.getWidth()/width, (float)videoAreaHeight/height));
+        int keys = 0;
+        for (int i = 0; i < tools.getChildCount(); i++) if (tools.getChildAt(i).getVisibility() != View.GONE) keys++;
+        CastDockLayout next = CastDockLayout.fit(root.getWidth(), videoAreaHeight, pictureW, pictureH,
+            safeTop, safeBottom, dp(30), dp(4), dp(54), dp(48), keys,
+            composer ? CastDockLayout.AUTO : immersiveTop, inputPanelVisible());
+        dockLayout = next;
+        viewport.setDockOffset(next.videoOffset);
+        tools.setOrientation(next.vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        position(tools, next.x, next.y);
+        position(launchTools, next.x + (next.vertical ? 0 : keys*dp(54)-dp(48)), next.y);
+        if (paintedKeys != keys || paintedVertical != next.vertical || paintedOpacity != toolOpacity) {
+            float corner = dp(10);
+            int index = 0;
+            for (int i = 0; i < tools.getChildCount(); i++) {
+                View key = tools.getChildAt(i);
+                if (key.getVisibility() == View.GONE) continue;
+                boolean first = index == 0, last = ++index == keys;
+                key.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x5594e5de),
+                    next.vertical ? dockBackground(first?corner:0, first?corner:0, last?corner:0, last?corner:0)
+                        : dockBackground(first?corner:0, last?corner:0, last?corner:0, first?corner:0), null));
+            }
+            launchTools.setBackground(dockBackground(corner,corner,corner,corner));
+            paintedKeys=keys; paintedVertical=next.vertical; paintedOpacity=toolOpacity;
         }
-        GradientDrawable background = new GradientDrawable();
-        background.setColor((toolOpacity << 24) | 0x141821);
-        background.setCornerRadius(dp(12));
-        tools.setBackground(background);
+        layoutCenter();
+        if (mousePanel != null) placeMouse(mousePanel.getX(), mousePanel.getY());
+    }
+
+    private int safeTop() {
+        // API 28 does not expose the vendor gesture insets. Keep the observed top strip
+        // until a foreground X08A probe establishes a smaller bound.
+        return Math.max(prefs.getInt("qualifiedTopInsetPx", dp(40)), systemTop);
+    }
+
+    private void position(View view, int x, int y) {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
+        if (params.gravity == (Gravity.TOP | Gravity.LEFT) && params.leftMargin == x && params.topMargin == y) return;
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.leftMargin = x;
+        params.topMargin = y;
+        view.setLayoutParams(params);
     }
 
     private void updateTools() {
@@ -455,10 +609,13 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         boolean virtual = enabled && session != null && session.hasVirtualInput();
         touch.setEnabled(enabled);
         inputTool.setEnabled(virtual);
+        inputTool.setActivated(mouseOpen);
         keyboardTool.setEnabled(virtual);
-        if (virtual && inputMode == TouchControls.MOUSE && !toolsOpen && !inputPanelVisible()) {
-            showMousePanel();
-        } else if (mousePanel != null) {
+        keyboardTool.setActivated(inputPanelVisible());
+        modeTool.setEnabled(displayedGeneration != 0 && session != null);
+        if (virtual && mouseOpen && !inputPanelVisible()) showMousePanel();
+        else if (mousePanel != null) {
+            mousePanel.cancel();
             mousePanel.setVisibility(View.GONE);
         }
     }
@@ -471,16 +628,30 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void applyInputSettings() {
         touch.settings(session != null && session.hasVirtualInput() ? inputMode : TouchControls.DIRECT,
             pointerSpeed, wheelSpeed, reverseWheel);
-        updateMouseLock();
+        if (mousePanel != null) mousePanel.cancel();
     }
 
     private void openDeck() {
+        closeCenter();
         stopForLifecycle(1, "正在返回控制台");
         if (deckApp != null) {
             finish();
         } else {
             startActivityForResult(new Intent(this, ControlDeckActivity.class), OPEN_CONTROL_DECK);
         }
+    }
+
+    private void openDeckFor(String app) {
+        if (deckApp != null) {
+            stopForLifecycle(1, "正在连接应用投屏");
+            Intent next = new Intent(this, ControlDeckActivity.class).putExtra("cast-shortcut-app", app)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(next);
+            finish();
+            return;
+        }
+        stopForLifecycle(1, "正在连接应用投屏");
+        startActivityForResult(new Intent(this, ControlDeckActivity.class).putExtra("cast-shortcut-app", app), OPEN_CONTROL_DECK);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -533,66 +704,48 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void showMousePanel() {
         if (mousePanel == null) {
-            mousePanel = new LinearLayout(this);
-            mousePanel.setBackgroundColor(0xe8141821);
-            mousePanel.setClickable(true);
-            FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(-2, dp(52), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            root.addView(mousePanel, position);
-            Button move = button("移动面板", this::centerMousePanel);
-            move.setOnTouchListener((view, event) -> {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    mouseStartX = event.getRawX() - mousePanel.getTranslationX();
-                    mouseStartY = event.getRawY() - mousePanel.getTranslationY();
-                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                    float limit = (root.getWidth() - mousePanel.getWidth()) / 2f;
-                    mousePanel.setTranslationX(Math.max(-limit, Math.min(limit, event.getRawX() - mouseStartX)));
-                    mousePanel.setTranslationY(Math.max(mousePanel.getHeight() - root.getHeight(),
-                        Math.min(0, event.getRawY() - mouseStartY)));
+            mousePanel = new CastMousePanel(this, new CastMousePanel.Actions() {
+                @Override public void relative(int action, int dx, int dy) {
+                    if (session != null && (macControl || action == TouchControls.REL_UP)) {
+                        sendTouch(action,0,0,dx,dy);
+                    }
                 }
-                return true;
+                @Override public void relocate(float x, float y) { placeMouse(x, y); }
             });
-            mousePanel.addView(move);
-            mouseButton("左键", TouchControls.REL_TAP);
-            mouseButton("双击", TouchControls.REL_DOUBLE);
-            mouseButton("右键", TouchControls.REL_RIGHT);
-            mouseButton("中键", TouchControls.REL_MIDDLE);
-            mouseLock = button("锁定左键", () -> {
-                touch.mouseButton(touch.locked() ? TouchControls.REL_UP : TouchControls.REL_DOWN);
-                updateMouseLock();
-            });
-            mousePanel.addView(mouseLock);
-            mousePanel.addView(button("隐藏鼠标", () -> {
-                releaseInput();
-                inputMode = TouchControls.DIRECT;
-                if (deckApp == null) prefs.edit().putInt("inputMode", inputMode).apply();
-                applyInputSettings();
-                updateInput();
-            }));
+            root.addView(mousePanel, new FrameLayout.LayoutParams(dp(160), dp(176), Gravity.TOP | Gravity.LEFT));
+            mousePanel.bringToFront();
+            int left = (int) (viewport.left > dp(202) ? dp(36) : root.getWidth() - dp(210));
+            placeMouse(left, videoAreaHeight - dp(218));
         }
+        mousePanel.speeds(pointerSpeed, wheelSpeed, reverseWheel);
         mousePanel.setVisibility(View.VISIBLE);
-        updateMouseLock();
     }
 
-    private void centerMousePanel() {
-        mousePanel.setTranslationX(0);
-        mousePanel.setTranslationY(0);
-    }
-
-    private void mouseButton(String label, int action) {
-        mousePanel.addView(button(label, () -> touch.mouseButton(action)));
-    }
-
-    private void updateMouseLock() {
-        if (mouseLock == null) return;
-        String label = touch.locked() ? "释放左键" : "锁定左键";
-        if (!label.contentEquals(mouseLock.getText())) mouseLock.setText(label);
+    private void placeMouse(float px, float py) {
+        int w = dp(160), h = dp(176);
+        float left = dp(36), right = Math.max(left, root.getWidth()-left-w);
+        float top = safeTop()+dp(4), bottom = Math.max(top, videoAreaHeight-dp(29)-h);
+        float x = Math.max(left, Math.min(right, px)), y = Math.max(top, Math.min(bottom, py));
+        View dock = toolsOpen ? tools : launchTools;
+        if (dock.getVisibility() == View.VISIBLE && x < dock.getX()+dock.getWidth()+dp(4) &&
+            x+w > dock.getX()-dp(4) && y < dock.getY()+dock.getHeight()+dp(4) && y+h > dock.getY()-dp(4)) {
+            float before = dock.getX()-w-dp(4), below = dock.getY()+dock.getHeight()+dp(4);
+            float after = dock.getX()+dock.getWidth()+dp(4), above = dock.getY()-h-dp(4);
+            if (before >= left) x = before;
+            else if (after <= right) x = after;
+            else if (below <= bottom) y = below;
+            else if (above >= top) y = above;
+        }
+        // Pointer motion only translates the overlay, leaving the video surface and decoder untouched.
+        mousePanel.setTranslationX(x);
+        mousePanel.setTranslationY(y);
     }
 
     private boolean inputPanelVisible() { return inputPanel != null && inputPanel.getVisibility() == View.VISIBLE; }
 
     private void chooseKeyboard() {
         menu(new AlertDialog.Builder(this).setTitle("键盘和剪贴板")
-            .setItems(new String[] {"电脑键盘", "本机输入法",
+            .setItems(new String[] {"电脑键盘", session != null && session.hasFocusInput() ? "本机输入法" : "旧版兼容 · 手动文字",
                 clipboardEnabled ? "关闭纯文本剪贴板" : "启用纯文本剪贴板（仅手动传送）"},
                 (dialog, index) -> {
                     dismissMenu();
@@ -619,14 +772,31 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void openInputPanel(boolean localIme) {
         hideInputPanel();
+        if (localIme) {
+            imeViewport = viewport.snapshot();
+            imeGeneration = displayedGeneration;
+            imeFullHeight = root.getHeight();
+            imeSeen = false;
+            viewport.setMode(CastViewport.FIT);
+        }
         setToolsOpen(false);
         if (inputPanel == null) {
             inputPanel = new CastInputPanel(this, new CastInputPanel.Actions() {
                 @Override public void key(int action, int code, int flags) {
-                    if (canSendInput()) session.sendKey(action, code, flags, displayedGeneration);
+                    if (!canSendInput()) return;
+                    if (inputPanel.live()) {
+                        if (action == 2) edits.key(code,flags);
+                    } else session.sendKey(action, code, flags, displayedGeneration);
                 }
 
                 @Override public boolean text(String value) {
+                    if (legacyReview) {
+                        menu(new AlertDialog.Builder(CastActivity.this)
+                            .setTitle("结果未确认，请检查远端")
+                            .setMessage("核对 Mac 文本后可继续。此处不会自动发送原草稿。")
+                            .setPositiveButton("已核对", (dialog, which) -> legacyReview=false));
+                        return false;
+                    }
                     if (!canSendInput() || value.isEmpty() || textRequest != 0) return false;
                     long request = session.sendText(value, displayedGeneration);
                     if (request == 0) {
@@ -641,8 +811,12 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     return true;
                 }
 
+                @Override public boolean commit(String value) {
+                    return canSendInput() && edits.text(value);
+                }
+                @Override public void review() { lastClick=0; edits.acknowledge(); }
                 @Override public void close() { hideInputPanel(); updateInput(); }
-                @Override public void clipboard(boolean pull) { transferClipboard(pull); }
+            @Override public void clipboard(boolean pull) { transferClipboard(pull); }
             });
             root.addView(inputPanel, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
             inputPanel.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> fitVideo());
@@ -650,15 +824,34 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         composer = localIme;
         immersive();
         inputPanel.setVisibility(View.VISIBLE);
-        if (localIme) inputPanel.showComposer();
-        else inputPanel.showKeyboard();
+        if (localIme) {
+            boolean focusEdit = session != null && session.hasFocusInput();
+            inputPanel.showComposer(focusEdit);
+            if (focusEdit) {
+                edits.prompt();
+                CastConnection from = session;
+                long click = lastClick, current = displayedGeneration;
+                if (from == clickConnection && current == clickGeneration && click > 0 &&
+                    SystemClock.uptimeMillis()-lastClickAt < 1500) {
+                    root.postDelayed(() -> {
+                        if (session==from && displayedGeneration==current && lastClick==click &&
+                            inputPanel.live() && canSendInput()) edits.bind(from,current,click);
+                    },150);
+                }
+            }
+        } else inputPanel.showKeyboard();
         updateInput();
     }
 
     private void hideInputPanel() {
         if (!inputPanelVisible()) return;
+        if (textRequest != 0) legacyReview=true;
         textRequest = 0;
+        edits.interrupt();
+        if (imeViewport != null && imeGeneration == displayedGeneration) restoreViewport = imeViewport;
+        imeViewport = null;
         releaseInput();
+        imeSeen = false;
         inputPanel.hidePanel();
         inputPanel.setVisibility(View.GONE);
         composer = false;
@@ -668,7 +861,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void releaseInput() {
         touch.reset(true);
-        updateMouseLock();
+        if (mousePanel != null) mousePanel.cancel();
         if (inputPanel != null) inputPanel.clearModifiers();
         clipboardRequest = 0;
         if (session != null) session.sendTouch(TouchControls.RELEASE_ALL, 0, 0, 0, 0, displayedGeneration);
@@ -676,8 +869,9 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void finishText(boolean sent) {
         textRequest = 0;
+        legacyReview = !sent;
         inputPanel.textResult(sent);
-        feedback(sent ? "文字已发送到 Mac" : "Mac 未完成文本发送，草稿已保留");
+        feedback(sent ? "文字已发送到 Mac" : "结果未确认，请检查远端");
     }
 
     private void transferClipboard(boolean pull) {
@@ -708,6 +902,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void feedback(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 
     @Override public void onBackPressed() {
+        if (center != null) { closeCenter(); return; }
         if (inputPanelVisible()) {
             hideInputPanel();
             updateInput();
@@ -715,25 +910,32 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void updateToolLabels() {
-        watch.setText(receiverWatch ? "恢复操作" : "仅观看");
-        watch.setEnabled(supported);
-        quality.setText(!supported ? "画质 · Mac 设置" : congested ? "画质 · 拥塞" : "画质 · " + QUALITY[qualityMode]);
-        quality.setEnabled(supported);
-        soundButton.setText(sound ? "声音 · " + volume + "%" : "声音 · 关");
-        macButton.setVisibility(session != null && session.hasReceiverFeatures() ? View.VISIBLE : View.GONE);
-        macButton.setEnabled(macControl);
+        modeTool.setText(switchingWindow ? "镜像" : "扩展");
+        if (watch != null) {
+            watch.setOnCheckedChangeListener(null);
+            watch.setChecked(receiverWatch);
+            watch.setEnabled(supported && !inlineWatch);
+            watch.setOnCheckedChangeListener((view, value) -> toggleWatch());
+        }
     }
 
     private void chooseToolSettings() {
-        menu(new AlertDialog.Builder(this).setTitle("工具设置")
-            .setItems(new String[] {toolLeft ? "移到右侧" : "移到左侧", "面板透明度"}, (dialog, index) -> {
-                if (index == 0) {
-                    toolLeft = !toolLeft;
-                    prefs.edit().putBoolean("toolsLeft", toolLeft).apply();
-                    placeTools();
-                } else {
-                    root.post(this::chooseOpacity);
-                }
+        menu(new AlertDialog.Builder(this).setTitle("工具设置").setItems(
+            new String[] {"沉浸态顶部快捷栏", "快捷栏透明度", "鼠标模式和灵敏度", "编辑快捷栏"}, (dialog, index) -> {
+                if (index == 0) root.post(this::chooseImmersiveDock);
+                else if (index == 1) root.post(this::chooseOpacity);
+                else if (index == 2) root.post(this::chooseInput);
+                else root.post(this::editShortcuts);
+            }));
+    }
+
+    private void chooseImmersiveDock() {
+        menu(new AlertDialog.Builder(this).setTitle("沉浸态顶部快捷栏").setSingleChoiceItems(
+            new String[] {"自动", "固定上方", "仅侧边"}, immersiveTop, (dialog, value) -> {
+                immersiveTop = value;
+                prefs.edit().putInt("immersiveDock", value).apply();
+                dialog.dismiss();
+                fitVideo();
             }));
     }
 
@@ -775,20 +977,279 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void chooseSound() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(12), dp(24), dp(12));
-        Button toggle = button(sound ? "关闭 Pro 8 出声" : "开启 Pro 8 出声", () -> {
-            sound = !sound;
-            prefs.edit().putBoolean("sound", sound).apply();
-            if (session != null) session.setSound(sound);
-            updateToolLabels();
-            dismissMenu();
-        });
-        box.addView(toggle);
-        TextView level = new TextView(this);
-        level.setText("Pro 8 投屏音量 " + volume + "%");
+        LinearLayout box = column();
+        Button toggle = button(sound ? "声音开启" : "已静音", this::toggleSound);
+        toggle.setOnClickListener(v -> {toggleSound(); toggle.setText(sound ? "声音开启" : "已静音");});
+        row(box, toggle);
+        TextView level = heading("Pro 8 投屏音量 " + volume + "%");
         box.addView(level);
+        row(box, volumeSlider(level));
+        if (session != null && session.hasReceiverFeatures() && macControl) {
+            row(box, button("切换 Mac 本机静音", () -> {dismissMenu(); sendMacAction(14);}));
+        }
+        menu(new AlertDialog.Builder(this).setTitle("投屏声音").setView(box));
+    }
+
+    private void chooseMacAction() {
+        LinearLayout box = column();
+        box.addView(heading("桌面"));
+        row(box, macAction("调度中心", 3), macAction("显示桌面", 2));
+        row(box, macAction("激活来源应用", 4), macAction("移入扩展", 7));
+        box.addView(heading("窗口"));
+        row(box, macAction("最大化", 8), macAction("恢复大小", 10), macAction("最小化", 9));
+        row(box, macAction("访达", 5), macAction("Safari", 6));
+        box.addView(heading("电源"));
+        row(box, macAction("睡眠", 15), macAction("重启", 12), macAction("关机", 13));
+        row(box, macAction("锁定", 11));
+        menu(new AlertDialog.Builder(this).setTitle("Mac 操作").setView(box));
+    }
+
+    private Button macAction(String name, int action) {
+        Button key = button(name, () -> {
+            dismissMenu();
+            if (action == 12 || action == 13 || action == 15) {
+                root.post(() -> menu(new AlertDialog.Builder(this).setTitle(name)
+                    .setMessage("请在 Mac 本机继续确认。返回可取消。")
+                    .setPositiveButton("请求确认", (dialog, which) -> sendMacAction(action))));
+            } else sendMacAction(action);
+        });
+        key.setEnabled(macControl && session != null && session.hasReceiverFeatures() && (action != 15 || session.hasFocusInput()));
+        return key;
+    }
+
+    private static final String[] SHORTCUT_IDS = {"", "source", "sound", "quality", "diagnostics", "watch", "mac", "deck"};
+    private static final String[] SHORTCUT_LABELS = {"留空", "来源", "声音", "画质", "诊断", "仅观看", "Mac", "控制台"};
+
+    private void loadShortcuts() {
+        String[] defaults = {"source", "sound", "quality"};
+        for (int i = 0; i < shortcuts.length; i++) shortcuts[i] = prefs.getString("dock." + i, defaults[i]);
+        for (int i = 0; i < shortcuts.length; i++) updateShortcut(i);
+    }
+
+    private String shortcutLabel(String id) {
+        for (int i = 0; i < SHORTCUT_IDS.length; i++) if (SHORTCUT_IDS[i].equals(id)) return SHORTCUT_LABELS[i];
+        if (id.startsWith("app:")) {
+            for (DeckSettings.Tile tile : new DeckSettings(this).loadTiles()) {
+                if (tile.kind == DeckSettings.APP && id.substring(4).equals(tile.bundle)) return tile.title;
+            }
+        }
+        return "应用不可用";
+    }
+
+    private void updateShortcut(int slot) {
+        String id = shortcuts[slot], label = shortcutLabel(id);
+        Button key = shortcutTools[slot];
+        key.setVisibility(id.isEmpty() ? View.GONE : View.VISIBLE);
+        key.setEnabled(!"应用不可用".equals(label));
+        key.setText(prefs.getString("dockLabel." + slot, label));
+        key.setContentDescription("快捷键 " + (slot + 1) + " · " + label);
+        setDockIcon(key,id.startsWith("app:")?"source":id);
+    }
+
+    private void runShortcut(int slot) {
+        String id = shortcuts[slot];
+        switch (id) {
+            case "source": requestSources(); break;
+            case "sound": toggleSound(); break;
+            case "quality": chooseQuality(); break;
+            case "diagnostics": openDiagnostics(); break;
+            case "watch": toggleWatch(); break;
+            case "mac": chooseMacAction(); break;
+            case "deck": openDeck(); break;
+            default:
+                if (id.startsWith("app:") && macControl && !"应用不可用".equals(shortcutLabel(id))) {
+                    openDeckFor(id.substring(4));
+                }
+        }
+    }
+
+    private void editShortcuts() {
+        LinearLayout form = column();
+        List<String> ids = new ArrayList<>(), labels = new ArrayList<>();
+        for (String id : SHORTCUT_IDS) { ids.add(id); labels.add(shortcutLabel(id)); }
+        for (DeckSettings.Tile tile : new DeckSettings(this).loadTiles()) {
+            if (tile.kind == DeckSettings.APP && !ids.contains("app:" + tile.bundle)) {
+                ids.add("app:" + tile.bundle);
+                labels.add(tile.title);
+            }
+        }
+        android.widget.Spinner[] options = new android.widget.Spinner[shortcuts.length];
+        EditText[] names = new EditText[shortcuts.length];
+        for (int i = 0; i < shortcuts.length; i++) {
+            if (!ids.contains(shortcuts[i])) {
+                ids.add(shortcuts[i]);
+                labels.add(shortcutLabel(shortcuts[i]));
+            }
+        }
+        for (int i = 0; i < shortcuts.length; i++) {
+            form.addView(heading("快捷键 " + (i + 1)));
+            options[i] = new android.widget.Spinner(this);
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            options[i].setAdapter(adapter);
+            options[i].setSelection(ids.indexOf(shortcuts[i]));
+            names[i] = new EditText(this);
+            names[i].setSingleLine(true);
+            names[i].setHint("短名（选填）");
+            names[i].setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(4)});
+            names[i].setText(prefs.getString("dockLabel." + i, ""));
+            row(form, options[i], names[i]);
+        }
+        menu(new AlertDialog.Builder(this).setTitle("编辑快捷栏").setView(form)
+            .setPositiveButton("保存", (dialog, which) -> {
+                SharedPreferences.Editor editor = prefs.edit();
+                for (int i = 0; i < shortcuts.length; i++) {
+                    String name = names[i].getText().toString().trim();
+                    editor.putString("dock." + i, ids.get(options[i].getSelectedItemPosition()));
+                    if (name.isEmpty()) editor.remove("dockLabel." + i);
+                    else editor.putString("dockLabel." + i, name);
+                }
+                editor.apply();
+                loadShortcuts();
+                fitVideo();
+            }));
+    }
+
+    private void requestSources() {
+        if (session != null && displayedGeneration != 0 && !choosingSource) {
+            closeCenter();
+            choosingSource = true;
+            session.requestSources();
+        }
+    }
+
+    private void switchMode() {
+        if (!choosingSource) {
+            selectMode = true;
+            intendedMode = 0;
+            requestSources();
+        }
+    }
+
+    private LinearLayout column() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(12), dp(8), dp(12), dp(8));
+        return column;
+    }
+
+    private TextView heading(String label) {
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextSize(15);
+        title.setTextColor(0xffabced5);
+        title.setPadding(0, dp(6), 0, dp(4));
+        return title;
+    }
+
+    private void row(LinearLayout parent, View... children) {
+        LinearLayout row = new LinearLayout(this);
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        for (int i = 0; i < children.length; i++) {
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(48), 1);
+            cell.setMargins(i == 0 ? 0 : dp(4), 0, i == children.length - 1 ? 0 : dp(4), dp(8));
+            row.addView(children[i], cell);
+        }
+    }
+
+    private void openCenter() {
+        if (center != null) { closeCenter(); return; }
+        releaseInput();
+        center = column();
+        center.setBackground(dockBackground(dp(12), dp(12), dp(12), dp(12)));
+        center.setClickable(true);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = heading("操作中心");
+        title.setTextSize(21);
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button close = dockButton("×", "关闭操作中心", this::closeCenter);
+        header.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        center.addView(header);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body);
+        center.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout visual = column(), audio = column(), input = column(), extra = column();
+        pair(body, visual, audio);
+        pair(body, input, extra);
+        visual.addView(heading("画面"));
+        row(visual, button("来源", this::requestSources), button("视口", () -> {closeCenter(); chooseViewport();}));
+        for (int i = 0; i < QUALITY.length; i+=2) {
+            final int first = i, second = i+1;
+            row(visual, button(QUALITY[first], () -> configure(QUALITY_COMMAND[first], "正在切换画质…")),
+                button(QUALITY[second], () -> {
+                    if (second < 2 || (session != null && session.hasReceiverFeatures())) {
+                        configure(QUALITY_COMMAND[second], "正在切换画质…");
+                    }
+                }));
+        }
+        audio.addView(heading("声音"));
+        Button mute = button(sound ? "声音开启" : "已静音", () -> toggleSound());
+        mute.setOnClickListener(v -> {toggleSound(); mute.setText(sound ? "声音开启" : "已静音");});
+        row(audio, mute);
+        TextView level = heading("接收音量 " + volume + "%");
+        audio.addView(level);
+        row(audio, volumeSlider(level));
+        input.addView(heading("输入与显示"));
+        watch = new Switch(this);
+        watch.setText("仅观看");
+        watch.setTextSize(16);
+        row(input, watch);
+        row(input, button("Mac 操作", () -> {closeCenter(); chooseMacAction();}),
+            button("键盘／剪贴板", () -> {closeCenter(); chooseKeyboard();}));
+        row(input, button("工具设置", () -> {closeCenter(); chooseToolSettings();}));
+        extra.addView(heading("连接与快捷键"));
+        row(extra, button("编辑快捷栏", () -> {closeCenter(); editShortcuts();}),
+            button("诊断", () -> {closeCenter(); openDiagnostics();}));
+        row(extra, button("Control Deck", this::openDeck), button("退出投屏", this::finish));
+        root.addView(center, new FrameLayout.LayoutParams(dp(608), dp(476), Gravity.TOP | Gravity.RIGHT));
+        layoutCenter();
+        updateToolLabels();
+        updateInput();
+    }
+
+    private void layoutCenter() {
+        if (center == null || videoAreaHeight <= 0 || dockLayout == null) return;
+        boolean belowToolbar = !dockLayout.vertical && dockLayout.y > videoAreaHeight/2;
+        int top = dockLayout.vertical || belowToolbar ? safeTop()+dp(8) : dockLayout.y+dp(56);
+        int bottom = belowToolbar ? dockLayout.y-dp(8) : videoAreaHeight-dp(31);
+        int right = dockLayout.vertical ? root.getWidth()-dockLayout.x+dp(8) : dp(36);
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams)center.getLayoutParams();
+        int width = Math.min(dp(608), Math.max(dp(160),root.getWidth()-right-dp(36)));
+        int height = Math.min(dp(476),Math.max(dp(48),bottom-top));
+        if (params.width==width && params.height==height &&
+            params.topMargin==top && params.rightMargin==right) return;
+        params.width=width;
+        params.height=height;
+        params.topMargin=top;
+        params.rightMargin=right;
+        center.setLayoutParams(params);
+    }
+
+    private void pair(LinearLayout body, LinearLayout a, LinearLayout b) {
+        LinearLayout row = new LinearLayout(this);
+        row.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void closeCenter() {
+        if (center != null) root.removeView(center);
+        center = null;
+        watch = null;
+        inlineWatch = false;
+        updateInput();
+    }
+
+    private void toggleSound() {
+        sound = !sound;
+        prefs.edit().putBoolean("sound", sound).apply();
+        if (session != null) session.setSound(sound);
+    }
+
+    private SeekBar volumeSlider(TextView level) {
         SeekBar slider = new SeekBar(this);
         slider.setMax(100);
         slider.setProgress(volume);
@@ -799,38 +1260,26 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 volume = value;
                 level.setText("Pro 8 投屏音量 " + value + "%");
                 if (session != null) session.setVolume(value / 100f);
-                prefs.edit().putInt("volume", volume).apply();
-                updateToolLabels();
             }
-
             @Override public void onStartTrackingTouch(SeekBar bar) {}
-            @Override public void onStopTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                prefs.edit().putInt("volume", volume).apply();
+            }
         });
-        box.addView(slider);
-        if (session != null && session.hasReceiverFeatures() && macControl) {
-            box.addView(button("切换 Mac 本机静音", () -> {
-                dismissMenu();
-                sendMacAction(14);
-            }));
-        }
-        menu(new AlertDialog.Builder(this).setTitle("投屏声音").setView(box));
+        return slider;
     }
 
-    private void chooseMacAction() {
-        String[] items = {"显示桌面", "调度中心", windowSource ? "激活来源应用" : "切换应用",
-            "打开访达", "打开 Safari", "将焦点窗口移入扩展屏", "最大化窗口", "最小化窗口",
-            "恢复窗口", "锁定 Mac", "重新启动 Mac…", "关闭 Mac…"};
-        menu(new AlertDialog.Builder(this).setTitle("Mac 操作").setItems(items, (dialog, row) -> {
-            int action = row + 2;
-            dismissMenu();
-            if (action == 12 || action == 13) {
-                root.post(() -> menu(new AlertDialog.Builder(this).setTitle(items[row])
-                    .setMessage("请在 Mac 本机继续确认。返回可取消。")
-                    .setPositiveButton("请求确认", (confirm, which) -> sendMacAction(action))));
-            } else {
-                sendMacAction(action);
-            }
-        }));
+    private void toggleWatch() {
+        CastConnection from = session;
+        long generation = displayedGeneration;
+        if (from == null || generation == 0 || !supported || inlineWatch) return;
+        releaseInput();
+        inlineWatch = true;
+        receiverWatch = !receiverWatch;
+        if (receiverWatch) macControl = false;
+        updateToolLabels();
+        updateInput();
+        from.configure(receiverWatch ? 1 : 2, generation);
     }
 
     private void sendMacAction(int action) {
@@ -840,11 +1289,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         releaseInput();
         actionRequest = from.action(action, generation);
         if (actionRequest == 0) return;
-        if (action == 12 || action == 13) feedback("请在 Mac 本机确认或取消");
+        if (action == 12 || action == 13 || action == 15) feedback("请在 Mac 本机确认或取消");
         long request = actionRequest;
         root.postDelayed(() -> {
             if (session == from && actionRequest == request) actionRequest = 0;
-        }, action == 12 || action == 13 ? 60000 : 5000);
+        }, action == 12 || action == 13 || action == 15 ? 60000 : 5000);
     }
 
     private void configure(int command, String reason) {
@@ -897,7 +1346,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     + rates(from.hostSample(), "Mac 采集", "编码", "传输完成") + "\n"
                     + rates(from.receiverSample(), "Pro 8 收到", "解码", "提交 Surface")
                     + (congested ? (reduced ? "\nUSB 拥塞 · 自动降负载" : "\nUSB 拥塞") : "")
-                    + "\n\n实际呈现帧率由 SurfaceFlinger 取样";
+                    + "\n\n实际呈现帧率由 SurfaceFlinger 取样"
+                    + "\n画面触点峰值 " + peakContacts + " · 四触点起手 " + fourContactStarts;
                 if (!value.contentEquals(summary.getText())) summary.setText(value);
                 root.postDelayed(this, 1000);
             }
@@ -925,19 +1375,68 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             adjustPointers = 0;
             return true;
         }
+        if (displayedGeneration == 0) return false;
         if (adjusting) {
             adjustViewport(event);
             return true;
         }
-        for (int i = 0; i < event.getPointerCount(); i++) {
-            float x = event.getX(i), y = event.getY(i);
-            if (y >= videoAreaHeight || inside(launchTools, x, y) || inside(tools, x, y) ||
-                (mousePanel != null && inside(mousePanel, x, y)) || (event.getEventTime() < blockToolTapsUntil && lastToolBounds.contains((int) x, (int) y))) {
-                releaseInput();
-                return true;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                float x = event.getX(i), y = event.getY(i);
+                if (y >= videoAreaHeight-dp(23) || x < dp(30) || x >= root.getWidth()-dp(30) ||
+                    y < safeTop() || inside(launchTools, x, y) || inside(tools, x, y) ||
+                    (center != null && inside(center, x, y)) ||
+                    (mousePanel != null && inside(mousePanel, x, y)) ||
+                    (event.getEventTime() < blockToolTapsUntil && lastToolBounds.contains((int) x, (int) y))) {
+                    releaseInput();
+                    return true;
+                }
             }
         }
+        if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+            int contacts = event.getPointerCount();
+            peakContacts = Math.max(peakContacts, contacts);
+            if (contacts==4) fourContactStarts++;
+        }
+        if (fourFingerQualified && captureFourFinger(event)) return true;
         return touch.onTouch(view, event);
+    }
+
+    private boolean captureFourFinger(MotionEvent event) {
+        int action=event.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN) {
+            gestureHeld=false;
+            fourFinger.end();
+        }
+        if (action==MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount()==4 &&
+            !gestureHeld && macControl && !inputPanelVisible() && sourcesDialog==null && center==null) {
+            for (int i=0;i<4;i++) {
+                gestureIds[i]=event.getPointerId(i);
+                gestureX[i]=event.getX(i);
+                gestureY[i]=event.getY(i);
+                if (!viewport.contains(gestureX[i],gestureY[i])) return false;
+            }
+            releaseInput();
+            fourFinger.begin(gestureX,gestureY);
+            gestureHeld=true;
+        } else if (gestureHeld && action==MotionEvent.ACTION_MOVE && event.getPointerCount()==4) {
+            for (int i=0;i<4;i++) {
+                int index=event.findPointerIndex(gestureIds[i]);
+                if (index<0) { fourFinger.end(); return true; }
+                gestureX[i]=event.getX(index);
+                gestureY[i]=event.getY(index);
+            }
+            int direction=fourFinger.move(gestureX,gestureY,dp(108));
+            if (direction!=0 && !choosingSource) {
+                selectMode=true;
+                intendedMode=direction;
+                requestSources();
+            }
+        } else if (gestureHeld && (action==MotionEvent.ACTION_POINTER_UP || action==MotionEvent.ACTION_POINTER_DOWN ||
+                action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP)) {
+            fourFinger.end();
+        }
+        return gestureHeld;
     }
 
     private static boolean inside(View view, float x, float y) {
@@ -978,6 +1477,37 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         choosingSource = false;
         try {
             JSONArray data = new JSONArray(payload);
+            if (selectMode) {
+                selectMode = false;
+                boolean foundGroup = false;
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject item = data.getJSONObject(i);
+                    int group = item.optInt("group", -1);
+                    if (item.optBoolean("selected") && group >= 0) {
+                        switchingWindow = group != 0;
+                        foundGroup = true;
+                        break;
+                    }
+                }
+                if (from.hasReceiverFeatures() && foundGroup) {
+                    boolean toExtension = intendedMode == 0 ? !switchingWindow : intendedMode < 0;
+                    if (from.hasFocusInput() && !toExtension) {
+                        switchingWindow = false;
+                        selectSource(from,generation,"mirror");
+                        return;
+                    }
+                    for (int i=0;i<data.length();i++) {
+                        JSONObject item = data.getJSONObject(i);
+                        if (item.optInt("group",-1)!=(toExtension?1:0)) continue;
+                        if (!item.optBoolean("selected")) {
+                            switchingWindow=toExtension;
+                            selectSource(from,generation,item.optString("id"));
+                        }
+                        return;
+                    }
+                }
+                feedback("请选择可用来源");
+            }
             if (data.length() == 0) {
                 Toast.makeText(this, "Mac 暂无可用来源", Toast.LENGTH_SHORT).show();
                 scheduleHide();
@@ -1149,6 +1679,26 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
 
+            @Override public void focusResult(CastConnection from, long generation, long request, int result,
+                                              byte[] token, int ttl, int[] geometry) {
+                runOnUiThread(() -> {
+                    if (session != from || displayedGeneration != generation || inputPanel == null || !inputPanel.live()) return;
+                    if (edits.focusResult(from,generation,request,result,token)) {
+                        viewport.reveal(geometry);
+                        renderViewport();
+                    }
+                });
+            }
+
+            @Override public void editResult(CastConnection from, long generation, long request, int result,
+                                              byte[] token, long transaction) {
+                runOnUiThread(() -> {
+                    if (session==from && displayedGeneration==generation) {
+                        edits.editResult(from,generation,request,result,token,transaction);
+                    }
+                });
+            }
+
             @Override public void clipboard(CastConnection from, long generation, long request, int result, String text) {
                 runOnUiThread(() -> {
                     if (session != from || displayedGeneration != generation || !canSendInput() || !clipboardEnabled ||
@@ -1190,13 +1740,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     height = h;
                     boolean window = (flags & CastConnection.WINDOW) != 0;
                     if (!haveViewport || resetViewport || windowSource != window) {
-                        viewport.setMode(window ? CastViewport.FILL : CastViewport.FIT);
+                        viewport.setMode(CastViewport.FIT);
                         haveViewport = true;
                         resetViewport = false;
                     }
                     windowSource = window;
+                    if (window) switchingWindow = true;
                     macControl = (flags & CastConnection.CAN_TOUCH) != 0;
                     receiverWatch = (flags & CastConnection.RECEIVER_WATCH) != 0;
+                    inlineWatch = false;
                     if (displayedGeneration != generation) {
                         congested = reduced = false;
                         actionRequest = 0;
@@ -1209,6 +1761,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                     panel.setVisibility(View.GONE);
                     watchOnly.setVisibility(macControl ? View.GONE : View.VISIBLE);
                     updateToolLabels();
+                    if (!haveEverShown) { toolsOpen = true; haveEverShown = true; }
                     updateTools();
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 });

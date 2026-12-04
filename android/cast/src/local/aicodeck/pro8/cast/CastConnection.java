@@ -31,6 +31,10 @@ final class CastConnection {
         void clipboard(CastConnection from, long generation, long request, int status, String text);
         void actionResult(CastConnection from, long generation, long request, int status);
         void congestion(CastConnection from, long generation, boolean congested, boolean reduced);
+        default void focusResult(CastConnection from, long generation, long request, int status,
+                                 byte[] token, int ttl, int[] geometry) {}
+        default void editResult(CastConnection from, long generation, long request, int status,
+                                byte[] token, long transaction) {}
         void video(CastConnection from, int width, int height, int flags, long generation);
     }
 
@@ -52,6 +56,7 @@ final class CastConnection {
         HEARTBEAT = 6, TOUCH = 7, SOURCES = 8, SELECT = 9, AUDIO = 10, RESET = 11, REOPEN = 12,
         STOP = 13, STATS = 14, CONTROL = 15, HOST_STATS = 16, KEY = 17, TEXT = 18, CLIPBOARD = 19, ACTION = 21, CONGESTION = 22, DECK_ACTION = 23;
     static final int AGENT = 24, TERMINAL = 25;
+    private static final int FOCUS=26, FOCUS_RESULT=27, EDIT=28, EDIT_RESULT=29, FOCUS_INPUT=0x0200;
     static final int CAN_TOUCH = 1, WINDOW = 2, RECEIVER_WATCH = 4, LOW = 8;
     private static final int VERSION = 1, CAPABILITIES = 0x000f, RECEIVER_CONTROLS = 0x0010;
     private static final int VIRTUAL_INPUT = 0x0020, RECEIVER_FEATURES = 0x0040, DECK = 0x0080, PRODUCTIVITY = 0x0100;
@@ -70,6 +75,7 @@ final class CastConnection {
     private volatile ArrayBlockingQueue<byte[]> touches;
     private volatile long epoch, generation;
     private long sequence;
+    private volatile boolean focusInput;
     private volatile boolean receiverControls, virtualInput, receiverFeatures, productivity;
     private volatile int[] hostSample, receiverSample;
     private volatile boolean sound;
@@ -112,30 +118,50 @@ final class CastConnection {
 
     boolean isCurrent(long source) { return !closed && source == generation; }
 
-    void sendTouch(int action, float x, float y, int dx, int dy, long source) {
-        if (source == 0 || !isCurrent(source) || (action >= 8 && !virtualInput)) return;
+    synchronized long sendTouch(int action, float x, float y, int dx, int dy, long source) {
+        if (source == 0 || !isCurrent(source) || (action >= 8 && !virtualInput)) return 0;
         ByteBuffer message = control(TOUCH, 9, source).put((byte) action)
             .putShort((short) Math.round(x * 65535)).putShort((short) Math.round(y * 65535))
             .putShort((short) dx).putShort((short) dy);
-        send(message.array());
+        return send(message.array()) ? sequence : 0;
+    }
+
+    boolean hasFocusInput() { return focusInput; }
+
+    synchronized long bindFocus(long click, long source) {
+        if (!focusInput || source == 0 || click <= 0 || !isCurrent(source)) return 0;
+        return send(control(FOCUS,25,source).put((byte)1).putLong(click).put(new byte[16]).array()) ? sequence : 0;
+    }
+
+    synchronized void revokeFocus(byte[] token, long source) {
+        if (focusInput && token != null && token.length == 16 && source != 0 && isCurrent(source)) {
+            send(control(FOCUS,25,source).put((byte)2).putLong(0).put(token).array());
+        }
+    }
+
+    synchronized long sendEdit(byte[] token, long id, int operation, byte[] data, long source) {
+        if (!focusInput || token.length != 16 || id <= 0 || source == 0 || !isCurrent(source) ||
+            data.length > TEXT_LIMIT) return 0;
+        return send(control(EDIT,25+data.length,source).put(token).putLong(id).put((byte)operation).put(data).array())
+            ? sequence : 0;
     }
 
     boolean hasVirtualInput() { return virtualInput; }
 
-    void sendKey(int action, int code, int modifiers, long source) {
+    synchronized void sendKey(int action, int code, int modifiers, long source) {
         if (virtualInput && source != 0 && isCurrent(source)) {
             send(control(KEY, 3, source).put((byte) action).put((byte) code).put((byte) modifiers).array());
         }
     }
 
-    long sendText(String text, long source) {
+    synchronized long sendText(String text, long source) {
         byte[] bytes = boundedText(text);
         if (!virtualInput || source == 0 || !isCurrent(source) || bytes == null) return 0;
         send(control(TEXT, bytes.length, source).put(bytes).array());
         return sequence;
     }
 
-    long clipboardCommand(int action, String text, long source) {
+    synchronized long clipboardCommand(int action, String text, long source) {
         byte[] bytes = text == null ? new byte[0] : boundedText(text);
         if (!virtualInput || source == 0 || !isCurrent(source) || bytes == null) return 0;
         send(control(CLIPBOARD, bytes.length + 1, source).put((byte) action).put(bytes).array());
@@ -148,7 +174,7 @@ final class CastConnection {
         return bytes.length <= TEXT_LIMIT ? bytes : null;
     }
 
-    long deckAction(byte[] action) {
+    synchronized long deckAction(byte[] action) {
         if (!(listener instanceof DeckListener) || epoch == 0 || closed || action.length > 148) return 0;
         send(control(DECK_ACTION, action.length, generation).put(action).array());
         return sequence;
@@ -162,9 +188,9 @@ final class CastConnection {
         }
     }
 
-    void requestSources() { send(control(SOURCES, 0, generation).array()); }
+    synchronized void requestSources() { send(control(SOURCES, 0, generation).array()); }
 
-    void selectSource(String id, long source) {
+    synchronized void selectSource(String id, long source) {
         byte[] value = id.getBytes(StandardCharsets.UTF_8);
         if (isCurrent(source) && value.length >= 1 && value.length <= 72) {
             send(control(SELECT, value.length, source).put(value).array());
@@ -173,7 +199,7 @@ final class CastConnection {
 
     boolean hasReceiverFeatures() { return receiverFeatures; }
 
-    long action(int code, long source) {
+    synchronized long action(int code, long source) {
         if (!receiverFeatures || source == 0 || !isCurrent(source)) return 0;
         send(control(ACTION, 1, source).put((byte) code).array());
         return sequence;
@@ -183,7 +209,7 @@ final class CastConnection {
     int[] hostSample() { return hostSample; }
     int[] receiverSample() { return receiverSample; }
 
-    void configure(int command, long source) {
+    synchronized void configure(int command, long source) {
         if (receiverControls && isCurrent(source) && (command < 7 || receiverFeatures)) {
             send(control(CONTROL, 1, source).put((byte) command).array());
         }
@@ -213,13 +239,16 @@ final class CastConnection {
         audio.offer(pcm);
     }
 
-    private ByteBuffer control(int type, int size, long source) {
+    private synchronized ByteBuffer control(int type, int size, long source) {
         return ByteBuffer.allocate(25 + size).put((byte) type).putLong(epoch).putLong(source).putLong(++sequence);
     }
 
-    private synchronized void send(byte[] message) {
+    private synchronized boolean send(byte[] message) {
         ArrayBlockingQueue<byte[]> queue = touches;
-        if (!closed && queue != null && !queue.offer(message) && message[0] != STATS) closeSocket(socket);
+        if (closed || queue == null) return false;
+        if (queue.offer(message)) return true;
+        if (message[0] != STATS) closeSocket(socket);
+        return false;
     }
 
     private void run() {
@@ -262,7 +291,7 @@ final class CastConnection {
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
         boolean deck = listener instanceof DeckListener;
         int kind = deck ? 1 : handoff == null ? 0 : 2;
-        int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES;
+        int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES | (deck ? 0 : FOCUS_INPUT);
         int offered = kind == 0 ? base : base | DECK | (deck ? PRODUCTIVITY : 0);
         ByteBuffer hello = ByteBuffer.allocate(kind == 0 ? 40 : kind == 1 ? 41 : 73)
             .put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
@@ -289,6 +318,7 @@ final class CastConnection {
             (capabilities & ~offered) != 0 || (kind != 0 && (capabilities & DECK) == 0)) throw new Incompatible();
         receiverControls = (capabilities & RECEIVER_CONTROLS) != 0;
         virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
+        focusInput = (capabilities & FOCUS_INPUT) != 0 && virtualInput;
         receiverFeatures = (capabilities & RECEIVER_FEATURES) != 0;
         productivity = (capabilities & PRODUCTIVITY) != 0;
         epoch = in.readLong();
@@ -373,6 +403,24 @@ final class CastConnection {
                     int[] sample = {in.readInt(), in.readInt(), in.readInt(), in.readInt()};
                     if (isCurrent(source) && sample[0] > 0 && sample[1] >= 0 && sample[2] >= 0 &&
                         sample[3] >= 0) hostSample = sample;
+                } else if (type == FOCUS_RESULT && focusInput && size == 53) {
+                    long session = in.readLong(), source = in.readLong(), request = in.readLong();
+                    int status = in.readUnsignedByte();
+                    byte[] key = new byte[16];
+                    in.readFully(key);
+                    int ttl = in.readInt();
+                    int[] geometry = {in.readUnsignedShort(),in.readUnsignedShort(),in.readUnsignedShort(),in.readUnsignedShort()};
+                    if (status > 4 || ttl < 0 || ttl > 300_000 ||
+                        (status == 0 && (ttl == 0 || request == 0))) throw new IOException("invalid focus reply");
+                    if (epoch == session && isCurrent(source)) listener.focusResult(this,source,request,status,key,ttl,geometry);
+                } else if (type == EDIT_RESULT && focusInput && size == 49) {
+                    long session = in.readLong(), source = in.readLong(), request = in.readLong();
+                    byte[] key = new byte[16];
+                    in.readFully(key);
+                    long transaction = in.readLong();
+                    int status = in.readUnsignedByte();
+                    if (status > 4 || transaction <= 0) throw new IOException("invalid edit reply");
+                    if (epoch == session && isCurrent(source)) listener.editResult(this,source,request,status,key,transaction);
                 } else if (type == TEXT && virtualInput && size == 17) {
                     long source = in.readLong(), request = in.readLong();
                     int result = in.readUnsignedByte();
@@ -538,8 +586,11 @@ final class CastConnection {
                         if (++shown == 1) {
                             ready = true;
                             Log.i(TAG, "首帧 " + (SystemClock.elapsedRealtime() - started) + " ms");
-                            if (isCurrent(sourceGeneration)) listener.video(CastConnection.this,
-                                width, height, flags, sourceGeneration);
+                            if (isCurrent(sourceGeneration)) {
+                                if (focusInput) send(ByteBuffer.allocate(25).put((byte)STATS).putLong(sourceGeneration)
+                                    .putInt(1).putInt(1).putInt(1).putInt(1).array());
+                                listener.video(CastConnection.this,width,height,flags,sourceGeneration);
+                            }
                         }
                     }
                     long now = SystemClock.elapsedRealtime();

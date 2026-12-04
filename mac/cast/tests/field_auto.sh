@@ -9,8 +9,9 @@ trap 'rm -rf "$scratch"' EXIT
 
 "$java/bin/javac" --release 8 -encoding UTF-8 -d "$scratch" \
     android/cast/src/local/aicodeck/pro8/cast/CastViewport.java \
+    android/cast/src/local/aicodeck/pro8/cast/CastDockLayout.java android/cast/src/local/aicodeck/pro8/cast/CastFourFinger.java \
     android/cast/src/local/aicodeck/pro8/cast/TerminalOutput.java android/cast/tests/*.java
-for test in CastViewportTest TerminalOutputTest; do
+for test in CastViewportTest CastDockLayoutTest TerminalOutputTest; do
     "$java/bin/java" -cp "$scratch" "local.aicodeck.pro8.cast.$test"
 done
 "$java/bin/javac" --release 8 -encoding UTF-8 -cp "$sdk/platforms/android-34/android.jar" \

@@ -4,7 +4,7 @@ package local.aicodeck.pro8.cast;
 final class CastViewport {
     static final int FIT = 0, FILL = 1, ORIGINAL = 2;
 
-    private int areaWidth, areaHeight;
+    private int areaWidth, areaHeight, offset;
     int width, height, mode = FIT;
     float left, top, scale = 1f;
 
@@ -23,8 +23,19 @@ final class CastViewport {
         if (width == 0 || height == 0 || areaWidth == 0 || areaHeight == 0) return;
         scale = baseScale();
         left = (areaWidth - width * scale) / 2;
-        top = (areaHeight - height * scale) / 2;
+        top = (areaHeight - height * scale) / 2 + fitOffset();
     }
+
+    boolean zoomed() { return scale > baseScale() + 0.0001f; }
+
+    void setDockOffset(int next) {
+        if (next == offset) return;
+        int old = fitOffset();
+        offset = next;
+        if (!zoomed()) top += fitOffset() - old;
+    }
+
+    private int fitOffset() { return mode == FIT ? offset : 0; }
 
     void move(float fromX, float fromY, float toX, float toY, float factor) {
         if (width == 0 || height == 0 || areaWidth == 0 || areaHeight == 0) return;
@@ -33,7 +44,37 @@ final class CastViewport {
         float ratio = next / scale;
         scale = next;
         left = limit(toX - (fromX - left) * ratio, areaWidth, width * scale);
-        top = limit(toY - (fromY - top) * ratio, areaHeight, height * scale);
+        top = height * scale <= areaHeight
+            ? Math.min(areaHeight-height*scale, (areaHeight-height*scale)/2 + fitOffset())
+            : limit(toY - (fromY - top) * ratio, areaHeight, height * scale);
+    }
+
+    static final class Snapshot {
+        final int mode;
+        final float zoom, x, y;
+        Snapshot(int mode, float zoom, float x, float y) {
+            this.mode=mode; this.zoom=zoom; this.x=x; this.y=y;
+        }
+    }
+
+    Snapshot snapshot() {
+        return new Snapshot(mode, scale/baseScale(), x(areaWidth/2f), y(areaHeight/2f));
+    }
+
+    void restore(Snapshot snapshot) {
+        setMode(snapshot.mode);
+        float fromX = left + (width*scale-1)*snapshot.x;
+        float fromY = top + (height*scale-1)*snapshot.y;
+        move(fromX, fromY, areaWidth/2f, areaHeight/2f, snapshot.zoom);
+    }
+
+    void reveal(int[] geometry) {
+        if (geometry[2] == 0 || geometry[3] == 0 || !zoomed()) return;
+        float px = left+width*scale*(geometry[0]+geometry[2]/2f)/65535f;
+        float py = top+height*scale*(geometry[1]+geometry[3]/2f)/65535f;
+        if (px < areaWidth*.08f || px > areaWidth*.92f || py < areaHeight*.08f || py > areaHeight*.92f) {
+            move(px,py,areaWidth/2f,areaHeight/2f,1);
+        }
     }
 
     boolean contains(float x, float y) {

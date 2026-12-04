@@ -1,6 +1,6 @@
 # O1 · VC2 焦点输入扩展评审契约
 
-2026-12-04 · 与 [VC2 v1 基线](../pro8-cast-next-protocol.md) 配套。以下字段为 O1 拟冻结方案，待设计确认后用双端向量实现。复用 VC2 已认证会话、既有 USB 队列、CastInputPanel、CastInput、AX 和 Quartz。窗口与鼠标继续复用 SELECT 和 0x0020 TOUCH。多字节字段使用大端序。
+2026-12-04 · 与 [VC2 v1 基线](../pro8-cast-next-protocol.md) 配套。以下字段为 O1 确认后实现的配套协议，现场应用兼容仍按验收表取证。复用 VC2 已认证会话、既有 USB 队列、CastInputPanel、CastInput、AX 和 Quartz。窗口与鼠标继续复用 SELECT 和 0x0020 TOUCH。多字节字段使用大端序。
 
 ## 协商与配对
 
@@ -38,3 +38,10 @@
 ## 验证
 
 复用 [session.py](../../../mac/cast/tests/session.py) 跑四配对、能力缺失、方向、旧代、错序、非法长度、无焦点、错误 token、双 ACK、丢 ACK、晚 ACK、排队跨源、闭 IME、撤权限、过期与负载边界。测试 epoch=1、generation=2、seq=3、transaction=1、16 B 固定测试 token 时，原样 TEXT「你好🙂」UTF-8 是 e4bda0 e5a5bd f09f9982，EDIT payload 59 B，头为 1c 0000003b，成功回复 EDIT_RESULT payload 49 B，头为 1d 00000031，尾 00。Cocoa、TextEdit、浏览器地址栏和网页、代码编辑器、终端、安全框、第二窗口与另一屏幕分行记录实际回读和兼容限制。
+
+## 0.8.0 实施约定
+
+- 已协商 0x0200 的接收端在解码器第一次提交 Surface 后，沿用 STATS（14）发送当前代 1／1／1／1 首提交标记。主机据此完成自动移窗的暂存窗口事务。该标记确认 Surface 提交，面板实际呈现仍用 SurfaceFlinger 取证。历史 8–60 秒统计保持原口径。
+- 仅当前代、当前会话的焦点凭据可发 EDIT。一条在途，保留 32 笔和 128 KiB 待发上限，2 秒超时；当前实现逐笔保序。明确未派发以终止结果处理，可能部分派发、未获回执或断线时停队列，待用户核对、清空、重选焦点。允许按原事务查询主机已有结果，接收端无需为恢复自动重放。
+- 与 0x0200 同时协商的既有 ACTION（21）增加代码 15，Mac 端明确确认后结束会话并请求睡眠。旧配对继续只使用既有指令。
+- Android 的默认实时入口只承认显式 commitText 及可区分的编辑键。搜狗的组成区最终确认、软硬键交叉回调及候选取消需要 X08A 924 实际验证；若发现确认仅通过 finishComposingText，先记时序再扩展处理。

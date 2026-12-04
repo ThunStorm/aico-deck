@@ -36,6 +36,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var choicesGeneration: UInt64?
     private var offeredExtension = false
     private var wantsControl = true
+    private var extensionPrimary: CGDirectDisplayID?
+    private var movedWindow: MacCastActions.MovedWindow?
+    private var windowAttempt: (previous: CastSource?, previousWindow: MacCastActions.MovedWindow?)?
     private var virtualDisplay: NSObject?
     private var virtualID: CGDirectDisplayID?
     private var qaMode: String?
@@ -53,7 +56,13 @@ final class CastApp: NSObject, NSApplicationDelegate {
         term.setEventHandler { NSApp.terminate(nil) }
         term.resume()
         termSignal = term
-        bar.button?.title = "Aico Deck 投屏"
+        if let icon = Bundle.main.image(forResource: "MenuTemplate") {
+            icon.isTemplate = true
+            icon.size = NSSize(width: 18, height: 18)
+            bar.button?.image = icon
+            bar.button?.toolTip = "Aico Deck 投屏"
+            bar.button?.setAccessibilityLabel("Aico Deck 投屏")
+        } else { bar.button?.title = "Aico Deck 投屏" }
         bar.menu = menu
         menu.autoenablesItems = false
         let dnc = DistributedNotificationCenter.default()
@@ -104,6 +113,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         menu.removeAllItems()
         add(message, nil)
         if let current, stream != nil { add("正在投送 · " + current.description, nil) }
+        add("录屏 · " + (CGPreflightScreenCaptureAccess() ? "已授权" : "待授权") +
+            "　辅助功能 · " + (AXIsProcessTrusted() ? "已授权" : "待授权"), nil)
         menu.addItem(.separator())
         if host != nil || working { add("停止投屏和自动连接", #selector(stopFromMenu)) }
         else {
@@ -274,81 +285,153 @@ final class CastApp: NSObject, NSApplicationDelegate {
             return
         }
         guard canCapture() else { return }
+        runChoice(onFailure: onFailure) {
+            let screen = try await self.ensureExtension()
+            #if CAST_QA
+            if self.qaMode == "extend" {
+                guard let target = self.nsScreen(screen.displayID) else { throw CastError("扩展屏未出现在 NSScreen") }
+                print("TEST_EXTENDED id=\(screen.displayID) main=\(CGMainDisplayID()) bounds=\(CGDisplayBounds(screen.displayID))")
+                self.probeWindow = DesktopProbe.on(target)
+            }
+            #endif
+            self.startOrSwitch(.screen(screen))
+        }
+    }
+
+    private func ensureExtension() async throws -> SCDisplay {
+        try Task.checkCancellation()
+        let originalPrimary = extensionPrimary ?? CGMainDisplayID()
+        let displayID: CGDirectDisplayID
+        let created: Bool
         if let virtualID, CGDisplayIsActive(virtualID) != 0 {
-            runChoice(onFailure: onFailure) {
-                guard let display = try await self.shareable().displays.first(where: { $0.displayID == virtualID })
-                else { throw CastError("扩展屏不可用") }
-                self.startOrSwitch(.screen(display))
+            displayID = virtualID
+            created = false
+        } else {
+            var id: CGDirectDisplayID = 0
+            guard let display = AicoCreateVirtualDisplay("Aico Deck Pro 8", &id) else {
+                throw CastError("无法创建独立扩展屏")
             }
-            return
+            virtualDisplay = display
+            virtualID = id
+            extensionPrimary = originalPrimary
+            displayID = id
+            created = true
         }
-        let physicalPrimary = CGMainDisplayID()
-        var id: CGDirectDisplayID = 0
-        guard let display = AicoCreateVirtualDisplay("Aico Deck Pro 8", &id) else {
-            if let onFailure { onFailure("扩展屏不可用，已保留当前来源"); return }
-            if qaMode != nil { testFailure(CastError("无法创建扩展屏")); return }
-            alert("无法创建扩展屏", "此 macOS 未能创建虚拟显示器，可从菜单继续使用完整桌面镜像。")
-            return
-        }
-        virtualDisplay = display
-        virtualID = id
-        runChoice(onFailure: { [weak self] reason in
-            guard let self else { return }
-            if self.virtualID == id { self.releaseExtension() }
-            if let onFailure { onFailure(reason) }
-            else if let previous = self.current?.displayID, CGDisplayIsActive(previous) == 0 {
-                self.returnToMirror(reason: reason, resumed: "扩展屏不可用，已恢复镜像")
+        var confirmed = false
+        defer {
+            if !confirmed && created && virtualID == displayID {
+                releaseExtension()
             }
-        }) {
-            var configuredResolution = false
-            for _ in 0..<12 {
-                if !configuredResolution,
-                   let modes = CGDisplayCopyAllDisplayModes(id, nil) as? [CGDisplayMode],
-                   let preferred = modes.first(where: { $0.width == 1280 && $0.height == 800 }) {
-                    configuredResolution = true
-                    if CGDisplayBounds(id).size != CGSize(width: 1280, height: 800) {
-                        _ = CGDisplaySetDisplayMode(id, preferred, nil)
+        }
+        var configured = !created
+        for _ in 0..<12 {
+            try Task.checkCancellation()
+            if !configured,
+               let modes = CGDisplayCopyAllDisplayModes(displayID, nil) as? [CGDisplayMode],
+               let mode = modes.first(where: { $0.width == 1280 && $0.height == 800 }) {
+                configured = true
+                if CGDisplayBounds(displayID).size != CGSize(width: 1280, height: 800) {
+                    _ = CGDisplaySetDisplayMode(displayID, mode, nil)
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            if created, CGMainDisplayID() == displayID, CGDisplayIsActive(originalPrimary) != 0 {
+                var config: CGDisplayConfigRef?
+                if CGBeginDisplayConfiguration(&config) == .success, let config {
+                    let width = Int32(CGDisplayBounds(displayID).width)
+                    let virtual = CGConfigureDisplayOrigin(config, displayID, -width, 0)
+                    let physical = CGConfigureDisplayOrigin(config, originalPrimary, 0, 0)
+                    if virtual == .success && physical == .success {
+                        _ = CGCompleteDisplayConfiguration(config, .forSession)
                         try await Task.sleep(for: .milliseconds(250))
-                    }
+                    } else { _ = CGCancelDisplayConfiguration(config) }
                 }
-                if CGMainDisplayID() == id, CGDisplayIsActive(physicalPrimary) != 0 {
-                    var config: CGDisplayConfigRef?
-                    if CGBeginDisplayConfiguration(&config) == .success, let config {
-                        let width = Int32(CGDisplayBounds(id).width)
-                        let first = CGConfigureDisplayOrigin(config, id, -width, 0)
-                        let second = CGConfigureDisplayOrigin(config, physicalPrimary, 0, 0)
-                        if first == .success && second == .success {
-                            _ = CGCompleteDisplayConfiguration(config, .forSession)
-                            try await Task.sleep(for: .milliseconds(250))
-                        } else { _ = CGCancelDisplayConfiguration(config) }
-                    }
-                }
-                let content = try await self.shareable()
-                try Task.checkCancellation()
-                if let screen = content.displays.first(where: { $0.displayID == id }),
-                   !screen.frame.isEmpty, CGDisplayIsInMirrorSet(id) == 0,
-                   CGDisplayIsActive(physicalPrimary) != 0, CGMainDisplayID() == physicalPrimary {
-                    #if CAST_QA
-                    if self.qaMode == "extend" {
-                        guard let target = self.nsScreen(id) else { throw CastError("扩展屏未出现在 NSScreen") }
-                        print("TEST_EXTENDED id=\(id) main=\(CGMainDisplayID()) bounds=\(CGDisplayBounds(id))")
-                        self.probeWindow = DesktopProbe.on(target)
-                    }
-                    #endif
-                    self.startOrSwitch(.screen(screen))
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(250))
             }
-            throw CastError("扩展屏不可用：未能保留原主显示器")
+            let content = try await shareable()
+            try Task.checkCancellation()
+            if let screen = content.displays.first(where: { $0.displayID == displayID }),
+               !screen.frame.isEmpty, CGDisplayIsActive(originalPrimary) != 0,
+               CGDisplayIsInMirrorSet(displayID) == 0, CGMainDisplayID() == originalPrimary,
+               originalPrimary != displayID {
+                confirmed = true
+                return screen
+            }
+            try await Task.sleep(for: .milliseconds(250))
         }
+        throw CastError("独立扩展屏不可用：未能保留原主显示器")
     }
 
     private func releaseExtension() {
         extensionTimeout?.cancel()
         extensionTimeout = nil
+        if let attempt = windowAttempt {
+            windowAttempt = nil
+            attempt.previousWindow?.restore()
+        }
+        movedWindow?.restore()
+        movedWindow = nil
         virtualID = nil
         virtualDisplay = nil
+        extensionPrimary = nil
+    }
+
+    private func autoWindow(_ window: SCWindow, generation: UInt64, host: CastHost) async throws {
+        guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), host.allowsInput(generation)
+        else { throw CastError("自动移窗需要 Mac 录屏和辅助功能权限") }
+        if movedWindow?.id == window.windowID { install(.window(window)); return }
+        let previous = current
+        let previousWindow = movedWindow
+        let virtualBefore = virtualID
+        var placed: MacCastActions.MovedWindow?
+        var committed = false
+        defer {
+            if !committed {
+                placed?.restore()
+                if virtualBefore == nil && movedWindow == nil { releaseExtension() }
+            }
+        }
+        let display = try await ensureExtension()
+        try Task.checkCancellation()
+        guard self.host === host, host.allowsInput(generation), let screen = nsScreen(display.displayID),
+              CGMainDisplayID() == extensionPrimary else { throw CastError("已取消窗口切换") }
+        let bounds = CGDisplayBounds(display.displayID)
+        let visible = screen.visibleFrame
+        let usable = CGRect(x: bounds.minX + visible.minX-screen.frame.minX,
+                            y: bounds.minY + screen.frame.maxY-visible.maxY,
+                            width: visible.width, height: visible.height)
+        placed = try desktopActions.moveSelectedWindow(window, to: display.displayID, usable: usable)
+        let refreshed = try await shareable().windows.first {
+            $0.windowID == window.windowID && $0.owningApplication?.processID == placed?.owner
+        }
+        try Task.checkCancellation()
+        guard self.host === host, host.allowsInput(generation), let refreshed, let placed,
+              CGMainDisplayID() == extensionPrimary,
+              let actual = CastSource.windowBounds(placed.id, owner: placed.owner),
+              MacCastActions.closeFrame(actual, placed.placed) else { throw CastError("移窗后无法确认所选窗口") }
+        if let owner = NSRunningApplication(processIdentifier: placed.owner) { owner.activate(options: []) }
+        movedWindow = placed
+        windowAttempt = (previous, previousWindow)
+        committed = true
+        install(.window(refreshed), reason: "正在显示已移入扩展屏的窗口…")
+    }
+
+    private func finishWindowAttempt() {
+        let previous = windowAttempt?.previousWindow
+        windowAttempt = nil
+        previous?.restore()
+    }
+
+    private func failWindowAttempt(_ reason: String) -> Bool {
+        guard let attempt = windowAttempt else { return false }
+        windowAttempt = nil
+        movedWindow?.restore()
+        movedWindow = attempt.previousWindow
+        if let previous = attempt.previous {
+            install(previous, reason: reason)
+        } else {
+            returnToMirror(reason: reason)
+        }
+        return true
     }
 
     private func nsScreen(_ id: CGDirectDisplayID) -> NSScreen? {
@@ -447,6 +530,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     private func changeFromReceiver(_ key: String, id: UUID, generation: UInt64) {
         guard operationID == id, host?.isCurrent(generation) == true else { return }
+        if key == "mirror", choicesGeneration == generation {
+            returnToMirror(reason: "正在切换主屏镜像…", resumed: "已切换主屏镜像")
+            return
+        }
         if key == "extension", choicesGeneration == generation, offeredExtension {
             offeredExtension = false
             activateExtension { [weak self] reason in
@@ -466,6 +553,15 @@ final class CastApp: NSObject, NSApplicationDelegate {
         if case .window(let window) = source {
             guard CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID) != nil else {
                 install(current, reason: "窗口已关闭或最小化")
+                return
+            }
+            if let host, host.allowsInput(generation), host.offersFocusInput(generation), qaMode == nil {
+                runChoice(onFailure: { [weak self, weak host] reason in
+                    guard let self, let host, self.host === host, host.isCurrent(generation) else { return }
+                    self.install(self.current, reason: reason)
+                }) {
+                    try await self.autoWindow(window, generation: generation, host: host)
+                }
                 return
             }
             if host?.allowsInput(generation) == true, canControl(prompt: false),
@@ -543,6 +639,24 @@ final class CastApp: NSObject, NSApplicationDelegate {
             if !MacCastActions.showPowerDialog(restart: restart) {
                 alert("无法打开系统确认", "请检查 macOS 的自动化权限，或使用 Mac 的苹果菜单。")
             }
+        case 15:
+            host.setPowerConfirmation(true)
+            let dialog = NSAlert()
+            dialog.messageText = "让这台 Mac 睡眠？"
+            dialog.informativeText = "继续后将结束投屏会话。"
+            dialog.addButton(withTitle: "取消").keyEquivalent = "\r"
+            dialog.addButton(withTitle: "睡眠").keyEquivalent = ""
+            powerAlert = dialog
+            NSApp.activate(ignoringOtherApps: true)
+            let approved = dialog.runModal() == .alertSecondButtonReturn
+            powerAlert = nil
+            host.setPowerConfirmation(false)
+            guard operationID == id, host.allowsAction(generation), AXIsProcessTrusted() else { return }
+            guard approved else { reply(3); return }
+            stop("已停止投屏，正在请求 Mac 睡眠")
+            if !MacCastActions.requestSleep() {
+                alert("无法请求睡眠", "请使用 Mac 本机的苹果菜单。")
+            }
         case 14:
             reply(localOutput.toggle() ? 0 : 2)
             rebuild()
@@ -564,7 +678,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
             print("TEST_SELECTED " + (source?.key ?? "none"))
             fflush(stdout)
         }
-        if let virtualID, source?.displayID != virtualID { releaseExtension() }
+        if let lease = movedWindow, source?.key != "w_" + String(lease.id) {
+            finishWindowAttempt()
+            lease.restore()
+            movedWindow = nil
+        }
+        if let virtualID, source?.displayID != virtualID, movedWindow == nil { releaseExtension() }
         if let host {
             host.select(source, mode: VideoMode(size: source?.size ?? .zero, quality: quality),
                         allowControl: canControl(prompt: false), reason: reason)
@@ -628,6 +747,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                             guard let self, self.operationID == id else { return }
                             if let generation, self.stream?.generation != generation || self.current == nil { return }
                             if self.qaMode != nil { print("TEST_CAPTURE_ERROR " + error.localizedDescription); fflush(stdout) }
+                            if self.failWindowAttempt("窗口采集失败，已恢复原来源") { return }
                             if self.current?.isWindow == true { self.returnToMirror() }
                             else if self.working, self.virtualID != nil { return }
                             else if let display = self.current?.displayID, CGDisplayIsActive(display) == 0 {
@@ -709,6 +829,11 @@ final class CastApp: NSObject, NSApplicationDelegate {
             dismissPowerAlert()
             localOutput.restore()
             desktopActions.clear()
+            if movedWindow != nil {
+                releaseExtension()
+                current = nil
+                returnToMirror(reason: "Pro 8 已断开，窗口已归位", resumed: "窗口已归位")
+            }
             rebuild()
         }
         if generation == nil, virtualID != nil {
@@ -739,12 +864,26 @@ final class CastApp: NSObject, NSApplicationDelegate {
             do { try await capture.start() }
             catch {
                 guard stream === capture, !Task.isCancelled else { return }
+                if failWindowAttempt("窗口采集失败，已恢复原来源") { return }
                 if source.isWindow { returnToMirror() }
                 else { stop(error.localizedDescription) }
             }
         }
         if case .window(let window) = source {
-            sourceWatch = Task { await watchWindow(window, capture: capture) }
+            sourceWatch = Task {
+                if windowAttempt != nil {
+                    for _ in 0..<15 {
+                        try? await Task.sleep(for: .milliseconds(200))
+                        guard !Task.isCancelled, stream === capture else { return }
+                        if host.hasFirstVideo(generation) { finishWindowAttempt(); break }
+                    }
+                    if windowAttempt != nil {
+                        _ = failWindowAttempt("扩展窗口首帧超时，已恢复原来源")
+                        return
+                    }
+                }
+                await watchWindow(window, capture: capture)
+            }
         }
     }
 
@@ -793,8 +932,12 @@ final class CastApp: NSObject, NSApplicationDelegate {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled, stream === capture else { return }
-            guard let bounds = CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID) else {
-                returnToMirror()
+            guard let bounds = CastSource.windowBounds(window.windowID, owner: window.owningApplication?.processID),
+                  movedWindow == nil || movedWindow.map({
+                      CGDisplayIsActive($0.display) != 0 &&
+                      CGDisplayBounds($0.display).contains(CGPoint(x: bounds.midX, y: bounds.midY))
+                  }) == true else {
+                if !failWindowAttempt("扩展窗口不可用，已恢复原来源") { returnToMirror() }
                 return
             }
             if CastSource.sameWindowSize(bounds.size, window.frame.size) {

@@ -14,7 +14,60 @@ import time
 
 
 FIXTURE = r'''
+import ApplicationServices
 import Foundation
+
+final class EditFixture: CastEditTarget {
+    private let ax = AXUIElementCreateSystemWide()
+    var open = true
+    var writes: [String] = []
+    var completion: ((Bool) -> Void)?
+    var keys = 0
+    func editFocus(hit point: CGPoint) -> CastInput.Focus? {
+        open ? CastInput.Focus(pid: getpid(), window: ax, element: ax) : nil
+    }
+    func validFocus(_ expected: CastInput.Focus) -> Bool { open }
+    func focusGeometry(_ focus: CastInput.Focus) -> [UInt16] { [100,200,300,400] }
+    func receiveText(_ text: String, on queue: DispatchQueue, bound: CastInput.Focus?, completion: @escaping (Bool) -> Void) {
+        writes.append(text)
+        self.completion = completion
+    }
+    func receiveEditKey(_ body: Data, focus: CastInput.Focus) -> UInt8 {
+        keys += 1
+        return 0
+    }
+}
+
+func verifyEditLedger() {
+    let ledger = CastEditSession()
+    let target = EditFixture()
+    let queue = DispatchQueue(label: "fixture")
+    let payload = Data("你好🙂".utf8)
+    var statuses: [UInt8] = []
+    ledger.click(3, point: CGPoint(x: 5, y: 5))
+    precondition(ledger.bind(click: 2, input: target) == nil)
+    let token = ledger.bind(click: 3, input: target)!.0
+    func send(_ transaction: UInt64, _ op: UInt8, _ body: Data) {
+        ledger.edit(token: token, transaction: transaction, op: op, body: body,
+                    input: target, queue: queue) { statuses.append($0) }
+    }
+    send(1,1,payload)
+    send(1,1,payload)
+    send(1,3,Data())
+    send(2,2,Data([2,51,0]))
+    precondition(statuses == [4,4,2] && target.writes == ["你好🙂"] && target.keys == 0)
+    target.completion?(true)
+    send(1,1,payload)
+    send(1,1,Data("different".utf8))
+    send(2,2,Data([2,51,0]))
+    target.open = false
+    send(3,1,payload)
+    precondition(statuses == [4,4,2,0,0,2,0,2] && target.keys == 1 && target.writes.count == 1)
+    _ = ledger.invalidate()
+    send(1,1,payload)
+    precondition(statuses.last == 3 && target.writes.count == 1)
+}
+verifyEditLedger()
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
 let diagnostics = CastDiagnostics()
@@ -148,7 +201,7 @@ def run(root):
                     str(bridge / "CastPTY.c"), "-o", str(pty_object)], check=True)
     subprocess.run(["xcrun", "swiftc", "-import-objc-header", str(bridge / "CastPTY.h"),
                     str(pty_object), "-O", "-swift-version", "5", str(root / "main.swift"),
-                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift",
+                    *[str(sources / name) for name in ["Transport.swift", "Stream.swift", "CastDiagnostics.swift", "CastInput.swift", "CastEditSession.swift",
                                                        "DeckAction.swift", "MacCastActions.swift", "CastProductivity.swift"]],
                     "-o", str(root / "host")], check=True)
     host = subprocess.Popen([str(root / "host"), str(root)])
@@ -395,6 +448,36 @@ def run(root):
             write(peer, 23, control(epoch, generation, 1) + b"\x99")
             assert wait_frame(peer, epoch, 23) == struct.pack(">QQB", generation, 1, 1)
 
+        # Focus capability is media-only; missing the underlying virtual input suppresses its echo.
+        for offered, expected in [(0x027f, 0x027f), (0x025f, 0x005f)]:
+            time.sleep(1.22)
+            token = reopen()
+            with connect() as peer:
+                hello(peer, token, struct.pack(">HH", 1, offered))
+                kind, body = read(peer)
+                version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
+                assert (kind, version, capabilities) == (2, 1, expected)
+                wait_frame(peer, epoch, 4)
+                wait_frame(peer, epoch, 5)
+                if expected & 0x0200:
+                    focus = b"\x01" + struct.pack(">Q", 1) + bytes(16)
+                    write(peer, 26, control(epoch, generation-1, 2) + focus)
+                    write(peer, 26, control(epoch, generation, 2) + focus)
+                    assert wait_frame(peer, epoch, 27) == struct.pack(">QQQB", epoch, generation, 2, 2) + bytes(28)
+                    payload = bytes(16) + struct.pack(">QB", 1, 1) + "你好🙂".encode()
+                    write(peer, 28, control(epoch, generation, 3) + payload)
+                    assert wait_frame(peer, epoch, 29) == struct.pack(">QQQ", epoch, generation, 3) + bytes(16) + struct.pack(">QB", 1, 2)
+                    peer.sendall(struct.pack(">BI", 28, 65586))
+                    try:
+                        while peer.recv(65536):
+                            pass
+                    except ConnectionResetError:
+                        pass
+                else:
+                    write(peer, 13, struct.pack(">QB", epoch, 1))
+                    while peer.recv(65536):
+                        pass
+
         # An ordinary legacy cast resets the previously selected receiver watch mode.
         time.sleep(1.22)
         token = reopen()
@@ -405,7 +488,7 @@ def run(root):
         time.sleep(1.22)
         token = reopen()
         with connect() as peer:
-            hello(peer, token, struct.pack(">HHB", 1, 0x018f, 1))
+            hello(peer, token, struct.pack(">HHB", 1, 0x038f, 1))
             kind, body = read(peer)
             version, capabilities, epoch, generation = struct.unpack(">HHQQ", body)
             assert (kind, version, capabilities) == (2, 1, 0x018f)
@@ -445,7 +528,7 @@ def run(root):
         time.sleep(1.22)
         token = reopen()
         with connect() as peer:
-            hello(peer, token, struct.pack(">HHB", 1, 0x018f, 1))
+            hello(peer, token, struct.pack(">HHB", 1, 0x038f, 1))
             kind, body = read(peer)
             _, _, epoch, generation = struct.unpack(">HHQQ", body)
             assert kind == 2
@@ -471,7 +554,8 @@ def run(root):
 
         events = poll(lambda: (rows := json.loads((root / "diagnostics.json").read_text()))
                       and any(event["kind"] == "receiver_timeout" for event in rows) and rows)
-        assert sum(event["kind"] == "receiver_stop" for event in events) == len(stops) + 1
+        # Two earlier STOPs: watch-mode release and the media pair without virtual input.
+        assert sum(event["kind"] == "receiver_stop" for event in events) == len(stops) + 2
         assert len(events) == 256 and any(row["kind"] == "receiver_sample" for row in events)
         seeds = [row["values"]["index"] for row in events if row["kind"] == "fixture_seed"]
         assert seeds == list(range(seeds[0], 300)) and seeds[0] > 44

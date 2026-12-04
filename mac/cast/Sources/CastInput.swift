@@ -22,6 +22,7 @@ final class CastInput {
     private var dragPoint: CGPoint?
     private var eventSource: CGEventSource?
     var dragActive: Bool { dragPoint != nil }
+    private(set) var focusClickPoint: CGPoint?
     private var lastClick: (time: TimeInterval, point: CGPoint)?
     private lazy var accessibility: AXUIElement = {
         let system = AXUIElementCreateSystemWide()
@@ -35,6 +36,7 @@ final class CastInput {
     }
 
     func receive(_ data: Data) {
+        focusClickPoint = nil
         guard AXIsProcessTrusted() else { endSession(); return }
         let kind = data[0]
         if kind == 7 { releaseMouse(); return }
@@ -71,6 +73,7 @@ final class CastInput {
             lastClick = count == 1 ? (now, point) : nil
             post(.leftMouseDown, at: point, count: count)
             post(.leftMouseUp, at: point, count: count)
+            focusClickPoint = point
         case 2, 11, 12:
             guard dragPoint == nil else { return }
             lastClick = nil
@@ -184,6 +187,72 @@ final class CastInput {
         return (front.processIdentifier, focused)
     }
 
+    struct Focus {
+        let pid: pid_t
+        let window: AXUIElement
+        let element: AXUIElement
+    }
+
+    private func focusedWindow(_ pid: pid_t) -> AXUIElement? {
+        element(attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute))
+    }
+
+    func editFocus(hit point: CGPoint) -> Focus? {
+        guard let (pid, focus) = keyboardTarget(text: true), let focus,
+              let window = focusedWindow(pid),
+              let role = attribute(focus, kAXRoleAttribute) as? String else { return nil }
+        var selectable = DarwinBoolean(false)
+        let canSelect = AXUIElementIsAttributeSettable(focus, kAXSelectedTextAttribute as CFString, &selectable) == .success
+            && selectable.boolValue
+        guard [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) || canSelect else { return nil }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(accessibility, Float(point.x), Float(point.y), &hit) == .success
+        else { return nil }
+        for _ in 0..<8 {
+            guard let hitElement = hit else { break }
+            if CFEqual(hitElement, focus) { return Focus(pid: pid, window: window, element: focus) }
+            hit = element(attribute(hitElement, kAXParentAttribute))
+        }
+        // Chromium and other custom editors sometimes expose a containing hit node.
+        // The dispatch still requires the validated edit element's own geometry.
+        guard frame(of: focus)?.contains(point) == true else { return nil }
+        return Focus(pid: pid, window: window, element: focus)
+    }
+
+    private func frame(of element: AXUIElement) -> CGRect? {
+        guard let rawPosition = attribute(element, kAXPositionAttribute), CFGetTypeID(rawPosition) == AXValueGetTypeID(),
+              let rawSize = attribute(element, kAXSizeAttribute), CFGetTypeID(rawSize) == AXValueGetTypeID() else { return nil }
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(rawPosition as! AXValue, .cgPoint, &position),
+              AXValueGetValue(rawSize as! AXValue, .cgSize, &size), size.width > 0, size.height > 0
+        else { return nil }
+        return CGRect(origin: position, size: size)
+    }
+
+    func validFocus(_ expected: Focus) -> Bool {
+        guard let (pid, focus) = keyboardTarget(text: true), pid == expected.pid,
+              let focus, CFEqual(focus, expected.element),
+              let window = focusedWindow(pid), CFEqual(window, expected.window) else { return false }
+        return true
+    }
+
+    func focusGeometry(_ focus: Focus) -> [UInt16] {
+        guard let bounds = bounds(), !bounds.isEmpty, let frame = frame(of: focus.element) else { return [0,0,0,0] }
+        let clipped = bounds.intersection(frame)
+        guard !clipped.isEmpty else { return [0,0,0,0] }
+        let normalized = [(clipped.minX-bounds.minX)/bounds.width, (clipped.minY-bounds.minY)/bounds.height,
+                          clipped.width/bounds.width, clipped.height/bounds.height]
+        return normalized.map { UInt16(max(0,min(65535,($0*65535).rounded()))) }
+    }
+
+    func receiveEditKey(_ data: Data, focus: Focus) -> UInt8 {
+        guard data.count == 3, data[0] == 2, Self.keys.contains(data[1]), data[2] <= 15,
+              validFocus(focus) else { return 2 }
+        guard keyEvent(CGKeyCode(data[1]), down: true, target: focus.pid, flags: data[2]) else { return 2 }
+        return keyEvent(CGKeyCode(data[1]), down: false, target: focus.pid, flags: data[2]) ? 0 : 3
+    }
+
     var clipboardAllowed: Bool { keyboardTarget(text: false) != nil }
 
     func receiveKey(_ data: Data) {
@@ -214,11 +283,16 @@ final class CastInput {
         }
     }
 
+    @discardableResult
     private func keyEvent(_ code: CGKeyCode, down: Bool, modifier: Bool = false,
-                          text: [UInt16]? = nil, target: pid_t? = nil) {
+                          text: [UInt16]? = nil, target: pid_t? = nil, flags: UInt8? = nil) -> Bool {
         guard let source = currentEventSource(),
-              let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
-        event.flags = eventFlags
+              let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return false }
+        if let flags {
+            event.flags = Self.modifiers.enumerated().reduce(into: CGEventFlags()) { result, modifier in
+                if flags & (1 << modifier.offset) != 0 { result.insert(modifier.element.1) }
+            }
+        } else { event.flags = eventFlags }
         if modifier { event.type = .flagsChanged }
         if let text {
             text.withUnsafeBufferPointer {
@@ -227,10 +301,11 @@ final class CastInput {
         }
         if let target { event.postToPid(target) }
         else { event.post(tap: .cghidEventTap) }
+        return true
     }
 
-    func receiveText(_ text: String, on queue: DispatchQueue, completion: @escaping (Bool) -> Void) {
-        guard textCompletion == nil, let (pid, focus) = keyboardTarget(text: true), let focus else {
+    func receiveText(_ text: String, on queue: DispatchQueue, bound: Focus? = nil, completion: @escaping (Bool) -> Void) {
+        guard bound.map(validFocus) != false, textCompletion == nil, let (pid, focus) = keyboardTarget(text: true), let focus else {
             completion(false)
             return
         }
@@ -242,7 +317,7 @@ final class CastInput {
         textCompletion = completion
         setModifiers(0)
         keyOwner = nil
-        sendTextBatch(text[...], target: pid, focus: focus, on: queue)
+        sendTextBatch(text[...], target: pid, focus: focus, bound: bound, on: queue)
     }
 
     private func separatorKey(_ character: Character) -> CGKeyCode? {
@@ -253,12 +328,12 @@ final class CastInput {
         }
     }
 
-    private func sendTextBatch(_ remaining: Substring, target: pid_t, focus: AXUIElement, on queue: DispatchQueue) {
+    private func sendTextBatch(_ remaining: Substring, target: pid_t, focus: AXUIElement, bound: Focus?, on queue: DispatchQueue) {
         textWork = nil
-        guard let (pid, current) = keyboardTarget(text: true), pid == target,
+        guard bound.map(validFocus) != false, let (pid, current) = keyboardTarget(text: true), pid == target,
               let current, CFEqual(focus, current) else { finishText(false); return }
         var index = remaining.startIndex
-        for _ in 0..<12 {
+        for _ in 0..<(bound == nil ? 12 : 4) {
             if index == remaining.endIndex { finishText(true); return }
             let character = remaining[index]
             if let code = separatorKey(character) {
@@ -278,12 +353,12 @@ final class CastInput {
                 units.append(contentsOf: encoded)
                 remaining.formIndex(after: &index)
             }
-            keyEvent(0, down: true, text: units, target: target)
-            keyEvent(0, down: false, text: units, target: target)
+            guard keyEvent(0, down: true, text: units, target: target),
+                  keyEvent(0, down: false, text: units, target: target) else { finishText(false); return }
         }
         guard index != remaining.endIndex else { finishText(true); return }
         let rest = remaining[index...]
-        let next = DispatchWorkItem { [weak self] in self?.sendTextBatch(rest, target: target, focus: focus, on: queue) }
+        let next = DispatchWorkItem { [weak self] in self?.sendTextBatch(rest, target: target, focus: focus, bound: bound, on: queue) }
         textWork = next
         queue.asyncAfter(deadline: .now() + .milliseconds(20), execute: next)
     }

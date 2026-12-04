@@ -32,6 +32,10 @@ Mac 操作改为桌面／窗口／电源紧凑分组，按键宽度对应 2／2�
 
 使用已选霞光底色，三档同步放大三角、收细斜条，斜条两边使用三角右斜边的斜率，保持全高间隙一致、两块镂空等高居中。已核验 32 pt 双形可分辨。菜单栏模板单独放大轮廓，前屏留小三角，16／18 pt 像素和亮暗背景均已核对。用户已选定霞光 C；菜单栏三角由 24×24 增至 30×30，并按外接框对齐前屏矩形中心，后续以这套图形制作生产图标。[选款对照](design/pro8-cast-optimization-review/previews/logo-dusk-variants.png)
 
+## 2026-12-04 · Cast 优化进入生产实现
+
+用户明确确认开发。远端基线仍为 2c68bf8，批准稿为 42e3b5f，实施在 codex/cast-optimization 独立工作树。定稿采用霞光 C、单色菜单栏居中三角、自适应 Dock 和末版鼠标、快捷键与操作中心。布局与交互以[最终评审稿](design/pro8-cast-optimization-review/README.md)为准；VC2 以[焦点输入契约](design/pro8-cast-optimization-review/protocol.md)为准。部署、合并和推送分别等授权，人工验收统一放在最后。
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |

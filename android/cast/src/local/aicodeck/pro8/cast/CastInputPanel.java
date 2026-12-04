@@ -12,11 +12,14 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.widget.TextView;
 
 final class CastInputPanel extends LinearLayout {
     interface Actions {
         void key(int action, int code, int flags);
         boolean text(String value);
+        boolean commit(String value);
+        void review();
         void close();
         void clipboard(boolean pull);
     }
@@ -26,7 +29,11 @@ final class CastInputPanel extends LinearLayout {
     private final Actions actions;
     private final Button[] modifierKeys = new Button[4];
     private LinearLayout keyboard, composer;
-    private EditText editor;
+    private CastEditor editor;
+    private Button send, reviewButton;
+    private TextView focusStatus;
+    private LinearLayout shortcutRow;
+    private boolean live;
     private int flags;
     private boolean waitingForIme;
     private String pendingText;
@@ -88,17 +95,25 @@ final class CastInputPanel extends LinearLayout {
         keyboard.setVisibility(VISIBLE);
     }
 
-    void showComposer() {
+    void showComposer(boolean live) {
+        this.live = live;
         if (composer == null) {
             composer = row(this);
-            editor = new EditText(activity);
+            editor = new CastEditor(activity, new CastEditor.Submit() {
+                @Override public boolean text(String value) { return actions.commit(value); }
+                @Override public boolean key(int code, int eventFlags) {
+                    actions.key(2,code,flags | eventFlags);
+                    clearModifiers();
+                    return true;
+                }
+            });
             editor.setHint("输入文字后发送到 Mac");
             editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
             editor.setMaxLines(3);
             editor.setSaveEnabled(false);
             composer.addView(editor, new LayoutParams(0, -2, 5));
-            button(composer, "发送文字", () -> {
+            send = button(composer, "发送文字", () -> {
                 if (BaseInputConnection.getComposingSpanStart(editor.getText()) >= 0) {
                     Toast.makeText(activity, "请先确认输入法候选词", Toast.LENGTH_SHORT).show();
                     return;
@@ -107,10 +122,39 @@ final class CastInputPanel extends LinearLayout {
                 if (actions.text(value)) pendingText = value;
             });
             button(composer, "关闭", actions::close);
+            shortcutRow = row(this);
+            focusStatus = new TextView(activity);
+            focusStatus.setTextSize(14);
+            focusStatus.setPadding(12, 0, 10, 0);
+            shortcutRow.addView(focusStatus, new LayoutParams(0,-2,3));
+            reviewButton = button(shortcutRow, "已核对", actions::review);
+            reviewButton.setVisibility(GONE);
+            for (int i=0; i<MODIFIERS.length; i++) {
+                final int flag=i;
+                button(shortcutRow, MODIFIERS[i].substring(0,1), () -> toggleModifier(flag));
+            }
+            key(shortcutRow,"Esc",53);
+            key(shortcutRow,"←",123);
+            key(shortcutRow,"→",124);
+            key(shortcutRow,"Tab",48);
+            key(shortcutRow,"Enter",36);
+
         }
+        editor.live(live);
+        send.setVisibility(live ? GONE : VISIBLE);
+        shortcutRow.setVisibility(live ? VISIBLE : GONE);
+        editor.setHint(live ? "输入法候选保留在本机" : "输入文字后发送到 Mac");
         composer.setVisibility(VISIBLE);
         waitingForIme = true;
         showPendingIme();
+    }
+
+    boolean live() { return live && isShown(); }
+
+    void focusStatus(String label, boolean review) {
+        if (focusStatus == null) return;
+        focusStatus.setText(label);
+        reviewButton.setVisibility(review ? VISIBLE : GONE);
     }
 
     void showPendingIme() {
@@ -130,6 +174,8 @@ final class CastInputPanel extends LinearLayout {
 
     void hidePanel() {
         waitingForIme = false;
+        live = false;
+        if (editor != null) editor.live(false);
         pendingText = null;
         clearModifiers();
         if (keyboard != null) keyboard.setVisibility(GONE);
@@ -188,7 +234,7 @@ final class CastInputPanel extends LinearLayout {
     private void toggleModifier(int index) {
         int bit = 1 << index;
         flags ^= bit;
-        actions.key((flags & bit) == 0 ? 0 : 1, index, 0);
+        if (!live) actions.key((flags & bit) == 0 ? 0 : 1, index, 0);
         updateModifiers();
     }
 

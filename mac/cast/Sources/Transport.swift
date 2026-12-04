@@ -91,6 +91,7 @@ final class CastHost: @unchecked Sendable {
     private static let receiverFeatures: UInt16 = 0x0040
     private static let deckCapability: UInt16 = 0x0080
     private static let productivity: UInt16 = 0x0100
+    private static let focusedEdit: UInt16 = 0x0200
     private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
@@ -135,6 +136,11 @@ final class CastHost: @unchecked Sendable {
     private var lastPong: TimeInterval = 0
     private var permissionsLost = false
     private var readyToStream = false
+    private var firstVideoSent = false
+    private var firstVideoSubmitted = false
+    private let editSession = CastEditSession()
+    private var focusAttempt: UInt64 = 0
+    private var focusCheckAt: TimeInterval = 0
     private var input: CastInput?
     private var lastStatus = ""
     private let update: (String) -> Void
@@ -406,6 +412,9 @@ final class CastHost: @unchecked Sendable {
                     self.deck = kind == 1
                     self.deckWasLast = self.deck
                     self.negotiated = UInt16(capabilities) & (kind == 0 ? base : base | Self.deckCapability | (kind == 1 ? Self.productivity : 0))
+                    if kind != 1, self.negotiated & Self.virtualInput != 0 {
+                        self.negotiated |= UInt16(capabilities) & Self.focusedEdit
+                    }
                     self.activate(candidate, promoted: kind == 2)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -415,11 +424,10 @@ final class CastHost: @unchecked Sendable {
                     return
                 } else if type == 14 {
                     self.receiveStats(body)
-                } else if type == 7 || type == 8 || type == 9 || type == 15 || (17...19).contains(type) || type == 21 || (23...25).contains(type) {
-                    self.receiveControl(type, body: body)
                 } else {
-                    self.disconnected(candidate)
-                    return
+                    // accepts() has already checked the direction and size of every control frame.
+                    guard type != 6 && type != 13 else { self.disconnected(candidate); return }
+                    self.receiveControl(type, body: body)
                 }
                 self.receive(candidate)
             }
@@ -447,6 +455,8 @@ final class CastHost: @unchecked Sendable {
         case 18: return negotiated & Self.virtualInput != 0 && (25...(24 + Self.textLimit)).contains(size)
         case 19: return negotiated & Self.virtualInput != 0 && (25...(25 + Self.textLimit)).contains(size)
         case 21: return negotiated & Self.receiverFeatures != 0 && size == 25
+        case 26: return negotiated & Self.focusedEdit != 0 && size == 49
+        case 28: return negotiated & Self.focusedEdit != 0 && (49...(49+Self.textLimit)).contains(size)
         default: return false
         }
     }
@@ -467,6 +477,8 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func activate(_ candidate: NWConnection, promoted: Bool) {
+        _ = editSession.invalidate()
+        focusAttempt &+= 1
         token = ""
         failures = 0
         authenticated = true
@@ -501,6 +513,7 @@ final class CastHost: @unchecked Sendable {
                 return
             }
             self.input?.checkWindowFocus()
+            self.checkEditFocus()
             if self.pending < 3 { _ = self.send(self.packet(6), to: candidate) }
         }
         heartbeat = timer
@@ -538,10 +551,18 @@ final class CastHost: @unchecked Sendable {
             handoff = nil
             deckRequest = sequence
             deckRequested(data, generation, sequence)
+        case 26:
+            receiveFocus(data, sequence: sequence)
+        case 28:
+            receiveEdit(data, sequence: sequence)
         case 7:
             let maximum: UInt8 = negotiated & Self.virtualInput != 0 ? 16 : 7
             guard sentConfig, !selectingSource, (1...maximum).contains(data[0]) else { return }
-            input?.receive(data)
+            if negotiated & Self.focusedEdit != 0 {
+                if [1,2,3,8,10,11,12,13,14].contains(data[0]) { invalidateFocus(keepingClick: data[0] == 8) }
+                input?.receive(data)
+                if data[0] == 1 || data[0] == 10 { editSession.click(sequence, point: input?.focusClickPoint) }
+            } else { input?.receive(data) }
         case 17:
             guard sentConfig, !selectingSource else { return }
             input?.receiveKey(data)
@@ -565,10 +586,11 @@ final class CastHost: @unchecked Sendable {
         case 9:
             guard !selectingSource, let key = String(data: data, encoding: .utf8) else { return }
             selectingSource = true
+            invalidateFocus()
             input?.release()
             sourceSelected(key, generation)
         case 21:
-            guard (1...14).contains(data[0]) else { return }
+            guard (1...14).contains(data[0]) || (data[0] == 15 && negotiated & Self.focusedEdit != 0) else { return }
             guard sentConfig, !selectingSource, input != nil, AXIsProcessTrusted() else {
                 replyAction(1, sequence: sequence, generation: generation)
                 return
@@ -596,6 +618,93 @@ final class CastHost: @unchecked Sendable {
             }
         default: break
         }
+    }
+
+    private func focusReply(_ status: UInt8, request: UInt64, token: Data = Data(repeating: 0, count: 16),
+                            ttl: UInt32 = 0, geometry: [UInt16] = [0,0,0,0]) {
+        guard let client, authenticated, negotiated & Self.focusedEdit != 0 else { return }
+        let data = be(epoch) + be(generation) + be(request) + Data([status]) + token +
+            be(ttl) + geometry.reduce(into: Data()) { $0 += be($1) }
+        _ = send(packet(27, data), to: client)
+    }
+
+    private func invalidateFocus(keepingClick: Bool = false) {
+        focusAttempt &+= 1
+        if let token = editSession.invalidate(keepingClick: keepingClick) {
+            focusReply(3, request: 0, token: token)
+            input?.release()
+        }
+    }
+
+    private func checkEditFocus() {
+        guard negotiated & Self.focusedEdit != 0, let input else { return }
+        let time = ProcessInfo.processInfo.systemUptime
+        guard time-focusCheckAt >= 0.20 else { return }
+        focusCheckAt = time
+        if !editSession.valid(using: input) { invalidateFocus() }
+    }
+
+    private func receiveFocus(_ data: Data, sequence: UInt64) {
+        let operation = data[0]
+        let click = readWord(data, 1)
+        let token = Data(data.suffix(16))
+        guard sentConfig, firstVideoSent, !selectingSource, let input else {
+            focusReply(2, request: sequence)
+            return
+        }
+        if operation == 2, click == 0 {
+            focusAttempt &+= 1
+            if editSession.release(token: token) {
+                input.release()
+                focusReply(4, request: sequence, token: token)
+            } else { focusReply(3, request: sequence, token: token) }
+            return
+        }
+        guard operation == 1, click > 0, click < sequence, token.allSatisfy({ $0 == 0 }) else {
+            focusReply(1, request: sequence)
+            return
+        }
+        focusAttempt &+= 1
+        let attempt = focusAttempt, source = generation
+        tryFocus(input: input, click: click, request: sequence, attempt: attempt, source: source, remaining: 6)
+    }
+
+    private func tryFocus(input bound: CastInput, click: UInt64, request: UInt64,
+                          attempt: UInt64, source: UInt64, remaining: Int) {
+        guard focusAttempt == attempt, generation == source, input === bound, !selectingSource, !confirmingPower else { return }
+        if let (token, ttl, geometry) = editSession.bind(click: click, input: bound) {
+            focusReply(0, request: request, token: token, ttl: ttl, geometry: geometry)
+        } else if remaining > 0 {
+            queue.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self, weak bound] in
+                guard let bound else { return }
+                self?.tryFocus(input: bound, click: click, request: request, attempt: attempt,
+                               source: source, remaining: remaining-1)
+            }
+        } else { focusReply(1, request: request) }
+    }
+
+    private func receiveEdit(_ data: Data, sequence: UInt64) {
+        guard let client else { return }
+        let token = Data(data.prefix(16))
+        let transaction = readWord(data, 16), operation = data[24]
+        let payload = Data(data.dropFirst(25))
+        let stamp = generation
+        let reply: (UInt8) -> Void = { [weak self, weak client] status in
+            guard let self, let client, self.client === client, self.generation == stamp else { return }
+            let body = be(self.epoch) + be(stamp) + be(sequence) + token + be(transaction) + Data([status])
+            _ = self.send(self.packet(29, body), to: client)
+        }
+        guard sentConfig, firstVideoSent, !selectingSource, let input else { reply(2); return }
+        editSession.edit(token: token, transaction: transaction, op: operation, body: payload,
+                         input: input, queue: queue, reply: reply)
+    }
+
+    func offersFocusInput(_ source: UInt64) -> Bool {
+        queue.sync { authenticated && generation == source && negotiated & Self.focusedEdit != 0 }
+    }
+
+    func hasFirstVideo(_ source: UInt64) -> Bool {
+        queue.sync { authenticated && generation == source && firstVideoSubmitted }
     }
 
     private static func plainText(_ data: Data) -> String? {
@@ -638,6 +747,12 @@ final class CastHost: @unchecked Sendable {
     private func receiveStats(_ data: Data) {
         let now = ProcessInfo.processInfo.systemUptime
         let interval = readWord(data, 8, count: 4)
+        if negotiated & Self.focusedEdit != 0, readWord(data, 0) == generation, firstVideoSent,
+           interval == 1, readWord(data, 12, count: 4) == 1, readWord(data, 16, count: 4) == 1,
+           readWord(data, 20, count: 4) == 1 {
+            firstVideoSubmitted = true
+            return
+        }
         guard readWord(data, 0) == generation, now - statsAt >= 8,
               (8_000...60_000).contains(interval) else { return }
         statsAt = now
@@ -827,6 +942,8 @@ final class CastHost: @unchecked Sendable {
         selectingSource = false
         readyToStream = false
         sentConfig = false
+        firstVideoSent = false
+        firstVideoSubmitted = false
         pending = 0
         candidate.stateUpdateHandler = nil
         candidate.cancel()
@@ -871,7 +988,9 @@ final class CastHost: @unchecked Sendable {
             payload.append(frame.config == nil ? 0 : 1)
             payload += frame.bytes
             guard payload.count <= 2 * 1024 * 1024 else { return false }
-            return send(packet(5, payload), to: client, isVideo: true)
+            let sent = send(packet(5, payload), to: client, isVideo: true)
+            if sent { firstVideoSent = true }
+            return sent
         }
     }
 
@@ -916,6 +1035,7 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func applySelection(_ source: CastSource?, mode: VideoMode, allowControl: Bool, reason: String) {
+        invalidateFocus()
         input?.endSession()
         clipboardEnabled = false
         self.source = source
@@ -927,6 +1047,8 @@ final class CastHost: @unchecked Sendable {
         _ = diagnostics.takeTransportSample()
         readyToStream = false
         sentConfig = false
+        firstVideoSent = false
+        firstVideoSubmitted = false
         requestedSources = nil
         selectingSource = false
         let detail = reason.utf8.count <= 512 ? reason : "投屏来源已变化"
@@ -984,9 +1106,14 @@ final class CastHost: @unchecked Sendable {
         }
     }
 
-    func releaseInput() { queue.async { self.input?.release() } }
+    func releaseInput() { queue.async { self.invalidateFocus(); self.input?.release() } }
 
-    func inputFocusChanged(to pid: pid_t) { queue.async { self.input?.focusChanged(to: pid) } }
+    func inputFocusChanged(to pid: pid_t) {
+        queue.async {
+            self.input?.focusChanged(to: pid)
+            self.checkEditFocus()
+        }
+    }
 
     func captureFailed(_ error: Error, generation: UInt64? = nil) {
         if let generation {

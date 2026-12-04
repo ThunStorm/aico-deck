@@ -65,7 +65,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
     private TextView status;
     private Button reconnect;
     private CastConnection connection;
-    private String request, handoff, targetBundle;
+    private String request, handoff, targetBundle, shortcutBundle;
     private long pending;
     private boolean resumed, ready, connectOnResume = true;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -88,6 +88,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         connectOnResume = saved == null;
         settings = new DeckSettings(this);
         tiles = settings.loadTiles();
+        acceptCastShortcut(getIntent());
         LinearLayout page = column();
         page.setPadding(dp(32), dp(24), dp(32), dp(20));
         page.setBackgroundColor(BACKGROUND);
@@ -131,10 +132,11 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        acceptCastShortcut(intent);
         if (connection == null) {
             if (resumed) connect();
             else connectOnResume = true;
-        }
+        } else if (ready) runCastShortcut();
     }
 
     @Override protected void onResume() {
@@ -204,6 +206,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
             ready = true;
             updateProductivityButtons();
             show("USB 已连接 · 纯控制");
+            runCastShortcut();
         });
     }
 
@@ -442,6 +445,36 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
         handler.postDelayed(() -> stop(1, "Mac 回执超时，点击连接 USB"), 8_000);
     }
 
+    private void acceptCastShortcut(Intent intent) {
+        // The exported launcher alias has a different component. Only Cast's
+        // explicit, non-exported ControlDeckActivity handoff may auto-run a tile.
+        if (intent.getComponent() == null || !getClass().getName().equals(intent.getComponent().getClassName())) return;
+        String bundle = intent.getStringExtra("cast-shortcut-app");
+        intent.removeExtra("cast-shortcut-app");
+        shortcutBundle = DeckSettings.validBundle(bundle) ? bundle : null;
+    }
+
+    private void runCastShortcut() {
+        String bundle = shortcutBundle;
+        shortcutBundle = null;
+        if (bundle == null) return;
+        for (DeckSettings.Tile tile : settings.loadTiles()) {
+            if (tile.kind == DeckSettings.APP && bundle.equals(tile.bundle)) {
+                castApp(bundle, settings.loadProfile(bundle));
+                return;
+            }
+        }
+        show("快捷应用已移除，请重新设置");
+    }
+
+    private void castApp(String bundleId, DeckSettings.Profile profile) {
+        byte[] bundle = bundleId.getBytes(StandardCharsets.US_ASCII);
+        String next = nonce();
+        invoke(ByteBuffer.allocate(35 + bundle.length).put((byte) 5).put((byte) profile.source)
+            .put((byte) profile.quality).put(next.getBytes(StandardCharsets.US_ASCII)).put(bundle).array(),
+            next, bundleId);
+    }
+
     private void run(DeckSettings.Tile tile) {
         byte[] bundle = tile.bundle.getBytes(StandardCharsets.US_ASCII);
         if (tile.kind == DeckSettings.VOLUME) {
@@ -454,12 +487,7 @@ public final class ControlDeckActivity extends Activity implements CastConnectio
             new AlertDialog.Builder(this).setTitle(tile.title)
                 .setItems(new String[]{"启动应用", "定位窗口", "全屏投屏 · " + DeckSettings.SOURCES[profile.source]}, (dialog, index) -> {
                     if (index < 2) invoke(ByteBuffer.allocate(1 + bundle.length).put((byte) (index + 1)).put(bundle).array(), null, null);
-                    else {
-                        String next = nonce();
-                        invoke(ByteBuffer.allocate(35 + bundle.length).put((byte) 5).put((byte) profile.source)
-                            .put((byte) profile.quality).put(next.getBytes(StandardCharsets.US_ASCII)).put(bundle).array(),
-                            next, tile.bundle);
-                    }
+                    else castApp(tile.bundle, profile);
                 }).setNegativeButton("返回", null).show();
         }
     }

@@ -1,0 +1,44 @@
+package local.aicodeck.pro8.cast;
+
+public final class CastDockLayoutTest {
+    public static void main(String[] args) {
+        int[][] sizes={{1280,800},{1280,720},{1280,549},{1280,427},{1067,800},{800,800},{450,800}};
+        for (int count=6;count<=9;count++) {
+            for (int policy=0;policy<=2;policy++) {
+                for (int top : new int[]{0,40}) {
+                    for (int[] size : sizes) {
+                        CastDockLayout dock=CastDockLayout.fit(1280,800,size[0],size[1],top,23,30,4,54,48,count,policy,false);
+                        int w=dock.vertical?54:54*count, h=dock.vertical?48*count:48;
+                        require(dock.x>=30 && dock.x+w<=1250 && dock.y>=top && dock.y+h<=777,"safe rectangle");
+                        int shift=size[1]==720 && top==0 && policy!=CastDockLayout.SIDE ? 16 : 0;
+                        require(dock.videoOffset==shift,"minimal offset");
+                    }
+                }
+            }
+        }
+        CastViewport viewport = new CastViewport();
+        viewport.layout(1280,800,1280,720);
+        viewport.setDockOffset(16);
+        require(viewport.top==56&&viewport.scale==1,"consistent surface and inset");
+        viewport.move(640,400,640,400,1.5f);
+        CastViewport.Snapshot saved=viewport.snapshot();
+        viewport.layout(1280,480,1280,720);
+        viewport.layout(1280,800,1280,720);
+        viewport.restore(saved);
+        require(Math.abs(viewport.scale-1.5f)<.001f&&Math.abs(viewport.x(640)-saved.x)<.002f,"IME snapshot");
+        CastFourFinger four = new CastFourFinger();
+        four.begin(new float[]{0,0,0,0},new float[]{0,0,0,0});
+        require(four.move(new float[]{100,100,100,25},new float[]{0,0,0,0},80)==0,"individual contact required");
+        require(four.move(new float[]{100,100,100,100},new float[]{0,0,60,0},80)==0,"no vertical swipe");
+        require(four.move(new float[]{100,100,100,100},new float[]{0,0,0,0},80)==1,"right once");
+        require(four.move(new float[]{200,200,200,200},new float[]{0,0,0,0},80)==0,"single dispatch");
+        four.begin(new float[]{0,0,0,0},new float[]{0,0,0,0});
+        require(four.move(new float[]{-100,-100,-100,-100},new float[]{0,0,0,0},80)==-1,"left once");
+        four.end();
+        System.out.println("Dock safe bounds, minimum shift, IME snapshot and four-contact intent passed");
+    }
+
+    private static void require(boolean value, String description) {
+        if (!value) throw new AssertionError(description);
+    }
+}

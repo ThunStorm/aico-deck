@@ -8,7 +8,7 @@ if [ -z "${JAVA_HOME:-}" ] && [ -x /opt/homebrew/opt/openjdk@17/libexec/openjdk.
     export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 fi
 java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
-out="$PWD/build"
+out=${VIBE_CAST_BUILD_DIR:-"$PWD/build"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/classes" "$work/dex" "$out"
@@ -16,7 +16,8 @@ find "$PWD/src" -name '*.java' > "$work/sources"
 "${java_bin}javac" --release 8 -encoding UTF-8 -classpath "$android" -d "$work/classes" @"$work/sources"
 "${java_bin}jar" cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 28 --lib "$android" --output "$work/dex" "$work/classes.jar"
-"$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -o "$work/unsigned.apk"
+"$tools/aapt2" compile --dir res -o "$work/res.zip"
+"$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -o "$work/unsigned.apk" -R "$work/res.zip" --auto-add-overlay
 (cd "$work/dex" && zip -q -j "$work/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 key=${VIBE_SIGNING_KEY:-$out/dev.keystore}

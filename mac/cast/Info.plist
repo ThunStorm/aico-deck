@@ -6,9 +6,10 @@
     <key>CFBundleName</key><string>Aico Deck Cast</string>
     <key>CFBundleDisplayName</key><string>Aico Deck 投屏</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.7.1</string>
-    <key>CFBundleVersion</key><string>14</string>
+    <key>CFBundleIconFile</key><string>CastIcon</string>
+    <key>CFBundleShortVersionString</key><string>0.8.0</string>
+    <key>CFBundleVersion</key><string>15</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>NSAppleEventsUsageDescription</key><string>在 Mac 上确认后打开 macOS 的重新启动或关机对话框。</string>
+    <key>NSAppleEventsUsageDescription</key><string>在 Mac 上确认后请求睡眠，或打开 macOS 的重新启动及关机对话框。</string>
     <key>LSUIElement</key><true/>
 </dict></plist>
