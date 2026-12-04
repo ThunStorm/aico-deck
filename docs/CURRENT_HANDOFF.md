@@ -36,6 +36,10 @@ Mac 操作改为桌面／窗口／电源紧凑分组，按键宽度对应 2／2�
 
 用户明确确认开发。远端基线仍为 2c68bf8，批准稿为 42e3b5f，实施在 codex/cast-optimization 独立工作树。定稿采用霞光 C、单色菜单栏居中三角、自适应 Dock 和末版鼠标、快捷键与操作中心。布局与交互以[最终评审稿](design/pro8-cast-optimization-review/README.md)为准；VC2 以[焦点输入契约](design/pro8-cast-optimization-review/protocol.md)为准。部署、合并和推送分别等授权，人工验收统一放在最后。
 
+## 2026-12-05 · Cast 优化签名候选
+
+0.8.0/15 生产源码 52015a8 已在独立分支实现并构建。旧定版基线 2c68bf8。Mac 扩展窗事务和归位、FIT、Dock 与浮窗、焦点事务、霞光 C 和菜单栏尺寸均已进入候选。签名与指定要求已验证，隔离 field_auto 通过，新 VC2 矩阵及 30 次合成重进已跑。配对回退 0.7.1/15 APK 与原 Mac 0.7.1/14 已归档。X08A 924 和 Mac 固定入口仍是 0.7.0/13。待授权安装双端后做同场景性能与最终人工验收，四指仍关闭。合并和推送继续分别等授权。[变更、证据与成对回退](acceptance/pro8-cast-optimization-results.md)
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |
