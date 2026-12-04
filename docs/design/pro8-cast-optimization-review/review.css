@@ -92,6 +92,9 @@ h1{font-size:30px;margin:6px 0 18px}
 .shortcut-row{margin:14px 0;padding:0 0 10px;border-bottom:1px solid #435464}
 .shortcut-row label{display:block;margin-bottom:6px}
 .shortcut-row select{width:100%;min-height:48px;padding:0 8px;margin-bottom:6px}
+.tool-top{display:grid;gap:8px;color:#eaf3f6}
+.tool-top select{height:48px;padding-inline:10px}
+.shortcut-hint{color:var(--muted);font-size:14px}
 .shortcut-actions{display:flex;gap:8px;flex-wrap:wrap}
 .keyboard{position:absolute;z-index:5;bottom:0;left:30px;right:30px;background:#f2f4f7;color:#182330;border-radius:12px 12px 0 0;overflow:hidden;box-shadow:0 -6px 22px #0008}
 .keybar{height:56px;padding:4px 8px;display:flex;gap:4px;align-items:center;background:#202d38;color:var(--ink)}

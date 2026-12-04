@@ -21,26 +21,51 @@ const icons = {
   quality: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 9v6m0-3h3m0-3v6m4-6h2a2 2 0 010 6h-2z"/>',
   diagnose: '<path d="M2 13h4l3-7 4 13 3-6h6"/>',
   watch: '<path d="M2 12s4-5 10-5 10 5 10 5-4 5-10 5-10-5-10-5Z"/><circle cx="12" cy="12" r="2"/>',
-  empty: '<path d="M12 6v12M6 12h12"/>',
+  deck: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  mac: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="m8 10 2 2-2 2m5 0h3m-7 7h6m-3-4v4"/>',
+  app: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18m-7 8 3-3-3-3m3 3h-7"/>',
   hide: '<path d="m5 15 7-7 7 7"/>'
 };
 function icon(el,key) {
   el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[key] + '</svg>';
 }
 all('[data-icon]').forEach(el => icon(el,el.dataset.icon));
+const deckApps={
+  'com.apple.finder':'Finder',
+  'com.apple.Safari':'Safari',
+  'com.apple.TextEdit':'文本编辑'
+};
 const shortcutOptions={
   source:['来源','source'],sound:['声音','sound'],quality:['画质','quality'],
-  diagnose:['诊断','diagnose'],watch:['仅观看','watch'],empty:['空键位','empty']
+  diagnose:['诊断','diagnose'],watch:['仅观看','watch'],
+  mac:['Mac 操作','mac'],deck:['Control Deck','deck']
 };
+const appOptions=Object.fromEntries(Object.entries(deckApps).map(([id,label])=>['app:'+id,[label,'app']]));
+const knownShortcut=(action)=>Object.prototype.hasOwnProperty.call(shortcutOptions,action) ||
+  (typeof action==='string' && /^app:[A-Za-z0-9.-]{1,120}$/.test(action));
 const defaultShortcuts=()=>['source','sound','quality'].map(action=>({action,label:''}));
+const topModes={auto:'自动',top:'固定上方',side:'仅侧边'};
 let shortcuts=defaultShortcuts();
+let immersiveTop='auto';
 try{
   const saved=JSON.parse(localStorage.getItem('cast-review-shortcuts-v2'));
-  if(Array.isArray(saved) && saved.length===3 && saved.every(slot=>slot && Object.prototype.hasOwnProperty.call(shortcutOptions,slot.action) && typeof slot.label==='string')) shortcuts=saved;
+  if(Array.isArray(saved) && saved.length===3) shortcuts=saved.map((slot,i)=>
+    slot && (slot.action==='empty'||knownShortcut(slot.action)) && typeof slot.label==='string' ? slot : defaultShortcuts()[i]);
 }catch{}
-const dockButtonCount=find('dock').querySelectorAll('button').length;
-const dockWidth=dockButtonCount*54;
-const dockHeight=dockButtonCount*48;
+try{
+  const preference=localStorage.getItem('cast-review-immersive-top');
+  if(Object.prototype.hasOwnProperty.call(topModes,preference)) immersiveTop=preference;
+}catch{}
+function topModeOptions() {
+  return Object.entries(topModes).map(([value,label])=>
+    '<option value="'+value+'"'+(value===immersiveTop?' selected':'')+'>'+label+'</option>').join('');
+}
+function setImmersiveTop(next) {
+  if(!Object.prototype.hasOwnProperty.call(topModes,next)) return;
+  immersiveTop=next;
+  try{localStorage.setItem('cast-review-immersive-top',next);}catch{}
+  render();
+}
 const notices = {
   waiting: ['正在切换来源', '收到当前来源的首帧后，鼠标和键盘恢复。', '演示首帧'],
   recover: ['USB 连接已断开', '重新连接后，可继续观看与操作。输入已释放。', '重新连接'],
@@ -63,26 +88,43 @@ function sizeStage() {
   const left = Math.floor((state.width - width) / 2);
   const centerY = Math.floor((available - height) / 2);
   const endBar = available - height - centerY;
-  state.top = find('immersive').checked ? 0 : 40;
-  let y = centerY;
-  let anchor = '上侧悬浮';
-  let dx = state.width - state.side - dockWidth - 6;
-  let dy = state.top + 4;
-  let vertical = false;
-  const topNeed = state.top + 56;
-  const delta = Math.max(0, topNeed - centerY);
-  const bottomReserve = state.keyboard ? 0 : state.bottom;
-  if (centerY >= topNeed || (!state.keyboard && left === 0 && centerY > 0 && endBar - delta >= bottomReserve)) {
-    anchor = delta ? '顶部黑边 · 最小纵移 ' + delta + ' px' : '顶部黑边';
-    y += delta;
-    dx = (state.width - dockWidth) / 2;
-  } else if (left >= state.side + 54 + 12 && available - state.top - bottomReserve >= dockHeight+10) {
-    anchor = '右侧黑边';
-    vertical = true;
-    dy = Math.max(state.top + 6, Math.floor((available - dockHeight) / 2));
-    dx = Math.floor((state.width - left + state.width - state.side - 54) / 2);
+  const immersive=find('immersive').checked;
+  const policy=immersive?immersiveTop:'auto';
+  state.top=immersive?0:40;
+  const dock=find('dock');
+  const count=dock.querySelectorAll('button:not([hidden])').length;
+  const dockWidth=count*54;
+  const dockHeight=count*48;
+  const bottomReserve=state.keyboard?0:state.bottom;
+  const topNeed=state.top+56;
+  const delta=Math.max(0,topNeed-centerY);
+  const topFits=dockWidth+12<=state.width-state.side*2 && available-bottomReserve>=topNeed;
+  const topBlack=topFits && (centerY>=topNeed ||
+    (!state.keyboard&&left===0&&centerY>0&&endBar-delta>=bottomReserve));
+  const sideFits=available-state.top-bottomReserve>=dockHeight+10;
+  const sideBlack=sideFits&&left>=state.side+54+12;
+  let y=centerY;
+  let anchor='上侧悬浮';
+  let dx=state.width-state.side-dockWidth-6;
+  let dy=state.top+4;
+  let vertical=false;
+  if(policy!=='side'&&topBlack) {
+    anchor=delta?'顶部黑边 · 最小纵移 '+delta+' px':'顶部黑边';
+    y+=delta;
+    dx=(state.width-dockWidth)/2;
+  } else if(policy==='top'&&topFits) {
+    anchor='固定上方 · 悬浮';
+    dx=(state.width-dockWidth)/2;
+  } else if(sideBlack||(policy==='side'&&sideFits)) {
+    anchor=sideBlack?'右侧黑边':'右侧悬浮';
+    vertical=true;
+    dy=Math.max(state.top+6,Math.floor((available-dockHeight)/2));
+    dx=sideBlack?Math.floor((state.width-left+state.width-state.side-54)/2):state.width-state.side-54-6;
+  } else if(policy==='side') {
+    anchor='右侧横排悬浮';
+    dy=Math.max(state.top+4,available-bottomReserve-54);
   }
-  state.rect = { left, y, width, height, available, dx, dy, vertical };
+  state.rect={left,y,width,height,available,dx,dy,vertical,dockWidth,dockHeight};
   Object.assign(video.style, {left: left+'px', top: y+'px', width: width+'px', height: height+'px'});
   const sampleWidth = Math.min(width,Math.max(0,height-31)*1200/720);
   const sampleHeight = sampleWidth*720/1200;
@@ -91,18 +133,18 @@ function sizeStage() {
     width:sampleWidth+'px',height:sampleHeight+'px'
   });
   video.hidden = ['waiting','recover','screen'].includes(state.scenario);
-  const dock = find('dock');
   dock.classList.toggle('vertical', vertical);
   dock.style.left = dx+'px'; dock.style.top = dy+'px';
   const handle = find('handle');
   handle.style.left = (vertical ? dx : dx+dockWidth-48)+'px';
   handle.style.top = dy+'px';
   const drawer=find('drawer');
-  const drawerTop=vertical?Math.max(64,state.top+8):Math.max(64,dy+56);
+  const drawerTop=vertical||dy>available/2?Math.max(64,state.top+8):Math.max(64,dy+56);
   drawer.style.top=drawerTop+'px';
   drawer.style.right=(vertical?Math.max(96,state.width-dx+8):96)+'px';
-  drawer.style.bottom=state.height-available+Math.max(state.bottom+8,38)+'px';
-  drawer.style.maxHeight=Math.max(120,available-drawerTop-Math.max(state.bottom+8,38))+'px';
+  const drawerBottom=dy>available/2&&!vertical?available-dy+8:Math.max(state.bottom+8,38);
+  drawer.style.bottom=state.height-available+drawerBottom+'px';
+  drawer.style.maxHeight=Math.max(120,available-drawerTop-drawerBottom)+'px';
   find('geometry').textContent = width+' × '+height+' · '+anchor+' · x '+left+', y '+y;
   find('guideLayer').querySelector('.top').style.height = state.top+'px';
   find('guideLayer').querySelector('.top').hidden = !state.top;
@@ -130,7 +172,7 @@ function releaseMouse(message) {
   if(message || wasHeld) reportMouse(message || '按键已释放');
 }
 function placeMouse() {
-  const {left, available, dx, dy, vertical} = state.rect;
+  const {left, available, dx, dy, vertical, dockWidth, dockHeight} = state.rect;
   const mouse=find('mouse');
   if(mouse.hidden) return;
   const minX=state.side+6, minY=state.top+4;
@@ -161,6 +203,9 @@ function updateFocus() {
   find('localInput').disabled = state.needsReview || state.scenario === 'legacy';
 }
 function render() {
+  find('reviewTopMode').value=immersiveTop;
+  find('reviewTopMode').disabled=!find('immersive').checked;
+  if(find('toolTopMode')) find('toolTopMode').value=immersiveTop;
   find('stage').dataset.material=find('material').value;
   const sample=find('sample').value;
   find('remote').dataset.sample=sample;
@@ -350,6 +395,7 @@ find('resolve').onclick = () => {
   setScenario('live');
 };
 for (const id of ['ratio','immersive','guides','material','sample']) find(id).onchange=()=>{if(id==='ratio')defaultView();render();};
+find('reviewTopMode').onchange=event=>setImmersiveTop(event.target.value);
 find('scenario').onchange = event => setScenario(event.target.value);
 find('native').onclick = () => {
   state.native=!state.native;
@@ -564,52 +610,60 @@ window.addEventListener('keydown',event=>{
 const button = (label,attrs='') => '<button '+attrs+'>'+label+'</button>';
 const sourceRows = [
   ['Mac 主屏','主屏镜像'],['Pro 8 扩展屏','独立扩展屏'],
-  ['文本编辑 · 截图测试','应用窗口'],['浏览器 · 合成窗口','应用窗口']
+  ...Object.values(deckApps).map(label=>[label+' · 测试窗口','应用窗口'])
 ];
 function renderShortcuts() {
   all('[data-slot]').forEach(el=>{
     const slot=Number(el.dataset.slot);
     const {action,label}=shortcuts[slot];
-    const [name,graphic]=shortcutOptions[action];
+    el.hidden=action==='empty';
+    if(el.hidden) return;
+    const [name,graphic]=shortcutOptions[action]||appOptions[action]||['应用失效','app'];
     const iconName=action==='sound'&&!state.sound?'mute':graphic;
-    const caption=label || (action==='empty'?'+':action==='sound'&&!state.sound?'静音':name);
+    const caption=label||(action==='sound'&&!state.sound?'静音':action==='deck'?'控制台':action==='mac'?'Mac':name);
     const span=el.querySelector('span');
     if(span.textContent!==caption) span.textContent=caption;
     el.title=(label?label+' · ':'')+name;
-    el.setAttribute('aria-label', '快捷键 '+(slot+1)+' · '+el.title);
-    el.disabled=action==='sound'&&['waiting','recover','screen'].includes(state.scenario);
+    el.setAttribute('aria-label','快捷键 '+(slot+1)+' · '+el.title);
+    el.disabled=(action==='sound'&&['waiting','recover','screen'].includes(state.scenario)) ||
+      (action.startsWith('app:')&&(!appOptions[action]||!allowsControl()));
     el.classList.toggle('is-active',(action==='watch'&&state.scenario==='watch')||(action==='sound'&&!state.sound));
     const glyph=el.querySelector('i');
-    if (glyph.dataset.icon!==iconName) {glyph.dataset.icon=iconName;icon(glyph,iconName);}
+    if(glyph.dataset.icon!==iconName){glyph.dataset.icon=iconName;icon(glyph,iconName);}
   });
 }
 function runShortcut(index) {
   const {action}=shortcuts[index];
+  const destinations={source:'来源',quality:'画质',diagnose:'诊断',watch:'仅观看',mac:'Mac 操作'};
   if(action==='sound') {state.sound=!state.sound;renderShortcuts();refreshControlValues();}
-  else if(action==='source') showDrawer('来源');
-  else if(action==='quality') showDrawer('画质');
-  else if(action==='diagnose') showDrawer('诊断');
-  else if(action==='watch') showDrawer('仅观看');
-  else if(action==='empty') showDrawer('编辑快捷栏',index);
+  else if(destinations[action]) showDrawer(destinations[action]);
+  else if(action==='deck') {state.tab='deck';page('system');}
+  else if(appOptions[action]&&allowsControl()) {
+    find('drawer').hidden=true;
+    switchSource('应用窗口',appOptions[action][0]+' · 测试窗口');
+  }
 }
 function shortcutForm() {
-  const fields=shortcuts.map(({action,label},i)=>{
-    const choices=Object.entries(shortcutOptions).map(([key,[name]])=>
-      '<option value="'+key+'"'+(key===action?' selected':'')+'>'+name+'</option>').join('');
+  const option=(key,name,value)=>'<option value="'+key+'"'+(key===value?' selected':'')+'>'+name+'</option>';
+  const appNames=Object.entries(deckApps).map(([id,name])=>['app:'+id,name]);
+  const fields=shortcuts.map(({action},i)=>{
+    const builtins=Object.entries(shortcutOptions).map(([key,[name]])=>option(key,name,action)).join('');
+    const apps=appNames.map(([key,name])=>option(key,name,action)).join('');
+    const missing=action.startsWith('app:')&&!appOptions[action]?option(action,'应用已不可用',action):'';
     return '<div class="shortcut-row"><label for="shortcut-action-'+i+'">快捷键 '+(i+1)+'</label>'+
-      '<select id="shortcut-action-'+i+'">'+choices+'</select>'+
+      '<select id="shortcut-action-'+i+'">'+option('empty','留空',action)+
+      '<optgroup label="Cast 与 Mac">'+builtins+'</optgroup><optgroup label="Control Deck 应用 · 原型示例">'+apps+missing+'</optgroup></select>'+
       '<input id="shortcut-label-'+i+'" aria-label="快捷键 '+(i+1)+' 的显示名" maxlength="4" placeholder="显示名（选填，最多 4 字）"></div>';
   }).join('');
-  return '<form id="shortcutForm">'+fields+'<div class="shortcut-actions"><button type="submit">保存</button>'+
-    '<button id="resetShortcuts" type="button">恢复默认</button></div></form>';
+  return '<p class="shortcut-hint">留空位置自动收起，可在这里重新分配。</p><form id="shortcutForm">'+fields+
+    '<div class="shortcut-actions"><button type="submit">保存</button><button id="resetShortcuts" type="button">恢复默认</button></div></form>';
 }
 function saveShortcutSettings() {
-  const inputs=all('.shortcut-row');
-  shortcuts=inputs.map((row,i)=>({action:find('shortcut-action-'+i).value,label:find('shortcut-label-'+i).value.trim()}));
+  shortcuts=shortcuts.map((_,i)=>({action:find('shortcut-action-'+i).value,label:find('shortcut-label-'+i).value.trim()}));
   try{localStorage.setItem('cast-review-shortcuts-v2',JSON.stringify(shortcuts));}catch{}
-  renderShortcuts();
   find('drawer').hidden=true;
-  find('dock').querySelector('[data-slot]').focus();
+  render();
+  find('dock').querySelector('[data-action="menu"]').focus();
 }
 const qualityOptions=['省资源','标准','文字优先','自动'];
 function qualityButtons(style='') {
@@ -669,7 +723,7 @@ function showDrawer(title,slot=0) {
     case '仅观看':
       body='<p>关闭对 Mac 的键鼠控制。</p>'+button(state.scenario==='watch'?'恢复控制':'启用仅观看','id="watchToggle"');break;
     case '工具设置':
-      body='<p>工具位置随画面比例自动布局。</p><p>四指切换待 X08A 实测。可使用 Dock 模式按钮。</p><p>输入灵敏度、滚动方向、辅助菜单与剪贴板沿用现有位置。</p>';break;
+      body='<label class="tool-top" for="toolTopMode">沉浸态顶部快捷栏<select id="toolTopMode">'+topModeOptions()+'</select></label><p>只在沉浸态生效，位置仍避开系统手势区。</p><p>工具位置随画面比例自动布局。</p><p>四指切换待 X08A 实测。可使用 Dock 模式按钮。</p><p>输入灵敏度、滚动方向、辅助菜单与剪贴板沿用现有位置。</p>';break;
     case '编辑快捷栏':
       body=shortcutForm();break;
     case '键盘／剪贴板':
@@ -691,6 +745,7 @@ function showDrawer(title,slot=0) {
     };
     find('shortcut-action-'+slot).focus();
   }
+  if(find('toolTopMode'))find('toolTopMode').onchange=event=>setImmersiveTop(event.target.value);
   if(find('searchSource'))find('searchSource').oninput=event=>{
     find('sourceRows').querySelectorAll('button').forEach(row=>{
       row.hidden=!row.textContent.toLowerCase().includes(event.target.value.toLowerCase().trim());
@@ -719,7 +774,7 @@ function consoleBody() {
   const tabs=consoleTabs.map(([id,label])=>button(label,'data-system="'+id+'" aria-pressed="'+(id===state.tab)+'"')).join('');
   let body='<div class="strip">'+tabs+'</div><h2>'+title+'</h2><p>'+status+'</p><p>'+detail+'</p>';
   if(state.tab==='deck'){
-    body+='<div class="cardgrid">'+['Finder','Safari','文本编辑','添加快捷操作'].map(item=>
+    body+='<div class="cardgrid">'+[...Object.values(deckApps),'添加快捷操作'].map(item=>
       '<div class="card"><h3>'+item+'</h3>'+button(item==='添加快捷操作'?'选类型':'查看选项','class="deck-option"')+'</div>').join('')+'</div><p id="deckDetail" aria-live="polite"></p>';
   } else if(state.tab==='terminal') {
     body+='<div class="terminal" role="img" aria-label="模拟终端状态">本机授权待确认\n会话：未打开</div><p><small>受控样本 · Android 生产页面保留 FLAG_SECURE。</small></p>'+button('取消','data-system="deck"');
@@ -848,5 +903,6 @@ function scaleStage() {
   find('stage').style.marginBottom=(800*(state.scale-1))+'px';
 }
 window.addEventListener('resize',scaleStage);
+find('reviewTopMode').innerHTML=topModeOptions();
 page('cast');
 scaleStage();
