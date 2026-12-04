@@ -28,6 +28,10 @@ Logo A 两处镂空同高、顶底水平对齐，收紧间距并以组合外框�
 
 Mac 操作改为桌面／窗口／电源紧凑分组，按键宽度对应 2／2／3 列。关闭和返回采用轻量图文，仍保留 48 dp 触区。操作中心的仅观看在原位开关并更新状态。Logo 增加极光和霞光静态多彩背景，两者复用相同图形。原型回归 44 组菜单布局和控制路径，等待设计明确确认。[操作与图标评审稿](design/pro8-cast-optimization-review/README.md)
 
+## 2026-12-04 · Cast 霞光 Logo 镂空选款
+
+使用已选霞光底色，三档同步放大三角、收细斜条，保持等高、居中和两屏断点。已核验 32 pt 双形可分辨，菜单栏实心。等用户选定 A／B／C 后确定生产图标。[选款对照](design/pro8-cast-optimization-review/previews/logo-dusk-variants.png)
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |

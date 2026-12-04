@@ -13,3 +13,16 @@
 五套共享几何。三款单色底提供偏克制的视觉，极光和霞光以静态 sRGB 渐变作为图标底层，镂空显示底层色彩。Mac App 预览使用较大的主体，应用图标构建时输出方形、可分层的资产，再用平台模板核对边界和视觉居中。Android 自适应图标以 108×108 dp 画布与居中的 66×66 dp 安全区复核，预览同时展示圆形和圆角方形遮罩。菜单栏 16／18 pt 与 24 dp 小图使用实心前屏；菜单栏交给系统上色，以亮暗背景验证断点。当前为评审稿，生产各尺寸资源和设备落地在确认后验收。
 
 [Apple App icons](https://developer.apple.com/design/human-interface-guidelines/app-icons/) · [Apple Icons](https://developer.apple.com/design/human-interface-guidelines/icons) · [macOS Menu Bar](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar) · [Android Adaptive Icons](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
+
+## 霞光 · 前屏镂空方案
+
+以霞光静态渐变为底，沿用等高与顶底对齐，组合外框中心为 (61, 59.5)。大图展示镂空，小图按 48 dp Android 自适应与 32 pt Mac 尺寸并排核对，菜单栏预览实心模板。以下尺寸基于 100×100 归一化坐标，斜条宽指水平截面。
+
+| 版式 | 三角底边 | 斜条宽 | 两形最小水平间隔 |
+| --- | ---: | ---: | ---: |
+| 原霞光 | 22 | 16 | 6 |
+| A · 均衡 | 28 | 10 | 6 |
+| B · 突出三角 | 31 | 8 | 6 |
+| C · 极细斜条 | 33 | 6 | 5 |
+
+推荐 B。三角明显放大，斜条减半，32 pt 仍能辨认两块镂空。三版均已核对渲染，等待用户选择后确定生产图标。[原尺寸对照](previews/logo-dusk-variants.png)

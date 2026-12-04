@@ -2,7 +2,7 @@
 
 2026-12-04 · 评审稿 v3.3（操作与图标）。目标为 X08A 924 横屏 1280×800 / 160 dpi、原生 View 和 SurfaceView。打开[交互稿](index.html)，用「1:1 原尺寸」锁定 1280×800 画布，「安全区与画面尺寸」切换标注。连接、键鼠、故障和状态文本使用受控样例，「实机参考」保留旧版原图。工程决策见 [O0/O1 核验与验收](../../acceptance/pro8-cast-optimization-o0-o1.md) 和 [VC2 焦点输入契约](protocol.md)。
 
-原尺寸静态预览可直接打开。[16:9 顶部 Dock](previews/dock-16-9.png) · [半透明鼠标和选中拖拽](previews/mouse.png) · [操作中心](previews/control-center.png) · [Mac 操作](previews/mac-actions.png) · [二级菜单](previews/secondary-menu.png) · [IME 展开时的二级菜单](previews/secondary-menu-ime.png) · [编辑快捷栏](previews/shortcuts.png) · [沉浸态顶部设置](previews/immersive-top.png) · [留空后自动合拢](previews/dock-compact.png) · [本机 IME](previews/keyboard.png) · [Logo A 五组配色](previews/logo.png) · [三款材质](previews/materials.png)
+原尺寸静态预览可直接打开。[16:9 顶部 Dock](previews/dock-16-9.png) · [半透明鼠标和选中拖拽](previews/mouse.png) · [操作中心](previews/control-center.png) · [Mac 操作](previews/mac-actions.png) · [二级菜单](previews/secondary-menu.png) · [IME 展开时的二级菜单](previews/secondary-menu-ime.png) · [编辑快捷栏](previews/shortcuts.png) · [沉浸态顶部设置](previews/immersive-top.png) · [留空后自动合拢](previews/dock-compact.png) · [本机 IME](previews/keyboard.png) · [Logo A 五组配色](previews/logo.png) · [霞光镂空三档对照](previews/logo-dusk-variants.png) · [三款材质](previews/materials.png)
 
 ## 投屏与控件
 
@@ -50,4 +50,4 @@ Logo 采用 **A 双屏**。两处镂空靠拢、等高且顶底对齐，组合�
 
 可在「材质」比较雾面烟灰、实色石墨、珐琅亮边，带回投屏查看在真实控件上的效果。推荐雾面烟灰，保留鼠标下方的内容可见性，使用普通 View 的局部透明填色。[材质与 X08A 性能验收](materials.md)
 
-开发前补充稿等待明确确认。原第三版鼠标、操作中心和 Logo 继续纳入评审。四指、沉浸态安全区、IME 回调和新增性能预算的真机门禁见 [O0/O1 核验与验收](../../acceptance/pro8-cast-optimization-o0-o1.md)。
+霞光配色已选定作为底稿，前屏镂空提供 A／B／C 三档，等待用户选择。原交互定稿仍按项目门禁接续。四指、沉浸态安全区、IME 回调和新增性能预算的真机门禁见 [O0/O1 核验与验收](../../acceptance/pro8-cast-optimization-o0-o1.md)。
