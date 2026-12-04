@@ -39,14 +39,52 @@ h1{font-size:30px;margin:6px 0 18px}
 .dock button span{font-size:12px;line-height:14px}
 .dock svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .surface{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px #0008}
-.mouse{position:absolute;z-index:4;width:244px;padding:7px;touch-action:none}
-.mouse header{display:grid;grid-template-columns:48px 1fr 56px 48px;align-items:center;gap:4px}
-.mouse button,.keybar button,.ime button,.drawer button,.notice button,.secondary button{min-width:48px;min-height:48px}
-#grip{cursor:grab}#grip:active{cursor:grabbing}
-.mouse-body{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
-#pad{grid-column:span 2;min-height:70px;background:#243b4c;border-style:dashed;touch-action:none;cursor:crosshair}
-#wheel{touch-action:none}
-.mouse footer{padding:8px 2px 2px;color:var(--muted);font-size:13px;min-height:28px}
+/* The active mouse consists of small composited fills and static borders. */
+.stage{--tool-fill:#1b3039e8;--tool-key:#263e49e8;--tool-line:#668391;--mouse-shell:#10333d22;--mouse-key:#102a36c9;--mouse-body:#153847bb;--mouse-line:#8eb5c1;--mouse-active:#197981ee}
+.stage[data-material=ink]{--tool-fill:#1e252b;--tool-key:#2d363d;--tool-line:#6f7e88;--mouse-shell:#17212533;--mouse-key:#19252ae6;--mouse-body:#283941df;--mouse-line:#a2b1b7;--mouse-active:#28616b}
+.stage[data-material=rim]{--tool-fill:#16282ff5;--tool-key:linear-gradient(#3d5560,#20343c);--tool-line:#92a9b2;--mouse-shell:#21414a30;--mouse-key:linear-gradient(#426675dc,#203d4bd9);--mouse-body:linear-gradient(#304f5cdb,#142e3bd4);--mouse-line:#b4d3dc;--mouse-active:#3b7886}
+.dock,#handle{background:var(--tool-fill);box-shadow:none}
+.dock button{background:var(--tool-key);border-color:var(--tool-line)}
+.dock button:hover,.dock button:focus-visible,.dock button.is-active{background:#285c61;border-color:#a6e7e4}
+.dock button:disabled{background:#24323a;color:#aeb9be}
+.dock button.shortcut{color:#c3e6ed}
+.dock button.shortcut span{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mouse{position:absolute;z-index:4;width:160px;height:176px;overflow:hidden;border-radius:48px 48px 36px 36px;
+  outline:1px solid var(--mouse-line);outline-offset:-1px;background:var(--mouse-shell);touch-action:none;user-select:none}
+.mouse button{position:absolute;color:#f5fbfd;background:var(--mouse-key);border:0;border-radius:0;touch-action:none;padding:0}
+.mouse button[data-down],.mouse button:active{background:var(--mouse-active);color:white}
+#mouseLeft,#mouseRight{top:0;height:96px;width:80px;padding-top:8px;font-size:17px}
+#mouseLeft{left:0;padding-right:16px;border-right:1px solid var(--mouse-line)}
+#mouseRight{right:0;padding-left:16px}
+#mouseBody{left:0;right:0;bottom:0;height:80px;background:var(--mouse-body);border-top:1px solid var(--mouse-line);padding-top:19px;font-size:14px;cursor:crosshair}
+#wheel,#grip{left:56px;width:48px;min-height:48px}
+#wheel{top:8px;height:56px;font-size:22px;cursor:ns-resize}
+#grip{top:70px;height:48px;cursor:grab}
+#grip:active{cursor:grabbing}
+#wheel::before,#grip::before{content:"";position:absolute;inset:3px 8px;border-radius:12px;border:1px solid var(--mouse-line);pointer-events:none}
+#grip::before{inset:7px 8px}
+#grip span{position:absolute;left:17px;top:20px;width:14px;height:8px;border-block:1px solid #e7f6fb;pointer-events:none}
+.mouse #wheel,.mouse #grip{background:transparent}
+.mouse #mouseBody[data-down]{background:var(--mouse-active)}
+.mouse #wheel[data-down],.mouse #grip[data-down]{background:var(--mouse-active);border-radius:12px}
+.keybar button,.ime button,.drawer button,.notice button,.secondary button{min-width:48px;min-height:48px}
+#mouseStatus{position:absolute;z-index:4;pointer-events:none;min-height:27px;max-width:340px;padding:4px 8px;border-radius:5px;
+  color:#fff;background:#111b22e8;font-size:12px;white-space:nowrap}
+.demo-document{position:absolute;inset:31px 0 0;background:#202a30;color:#e9f2f6;padding:clamp(16px,5%,68px);overflow:hidden;pointer-events:none}
+.demo-document header{border-bottom:1px solid #61717a;padding-bottom:14px;margin-bottom:12px}
+.demo-document small{color:#abc1cb}.demo-document h2{font-size:clamp(20px,4vw,40px);margin:7px 0 0}
+#demoText{height:152px;max-height:54%;overflow:hidden;font-size:clamp(13px,2vw,20px);line-height:1.6}
+#demoText p{margin:0 0 9px}
+#demoText mark{color:#f8fcff;background:#275e87}
+#remote[data-sample=light] .demo-document{background:#f4f5f0;color:#233239}
+#remote[data-sample=light] .demo-document small{color:#385764}
+#cursor{z-index:2;filter:none;background:#162931}
+#cursor::before{content:"";position:absolute;inset:2px 2px 3px;background:#fff;clip-path:inherit}
+#demoMenu{position:absolute;z-index:2;background:#182832;color:white;border:1px solid #607985;padding:8px 14px;border-radius:7px;line-height:1.7;pointer-events:none}
+.shortcut-row{margin:14px 0;padding:0 0 10px;border-bottom:1px solid #435464}
+.shortcut-row label{display:block;margin-bottom:6px}
+.shortcut-row select{width:100%;min-height:48px;padding:0 8px;margin-bottom:6px}
+.shortcut-actions{display:flex;gap:8px;flex-wrap:wrap}
 .keyboard{position:absolute;z-index:5;bottom:0;left:30px;right:30px;background:#f2f4f7;color:#182330;border-radius:12px 12px 0 0;overflow:hidden;box-shadow:0 -6px 22px #0008}
 .keybar{height:56px;padding:4px 8px;display:flex;gap:4px;align-items:center;background:#202d38;color:var(--ink)}
 #focusStatus{flex:1;padding:0 8px;font-size:15px}
@@ -100,3 +138,15 @@ h1{font-size:30px;margin:6px 0 18px}
 .reference figure{margin:0}.reference img{width:100%;border:1px solid var(--line)}
 .reference figcaption{padding:5px 0 9px}
 .note{color:var(--muted);padding-top:12px;padding-bottom:20px}
+
+.material-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:24px}
+.material-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.material-card h3{margin:0 0 10px}
+.material-card p{min-height:48px}
+.material-test{display:flex;gap:4px;padding:10px 7px;margin:6px 0;border-radius:8px;background:#35424a}
+.material-test.light{background:#eeeade}
+.material-pill{display:grid;position:static;height:auto;overflow:visible;background:var(--tool-fill);border-radius:8px;grid-template-columns:repeat(3,1fr);gap:4px;width:100%;padding:3px}
+.material-pill button{min-width:0;width:100%;min-height:48px;padding:0 3px;color:#fff;background:var(--tool-key);border-color:var(--tool-line);cursor:default}
+.mark-hero{display:flex;align-items:center;gap:32px;margin:22px 0}
+.mark-hero canvas{border-radius:24%}
+.mark-hero p{max-width:360px}

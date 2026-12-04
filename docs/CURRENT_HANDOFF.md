@@ -8,6 +8,10 @@
 
 核验本地与实际远端 dev/deck 均为 2c68bf8。在独立 codex/cast-optimization 工作树使用主工作树完整计划副本。X08A 924 当前 APK、固定 Mac 入口均为原签名 0.7.0/13，配对回读一致；0.7.1/14 定版归档严格校验，仍供后续同机对照。基线离线检查和 30 次合成重进通过。已交付 [1280×800 交互稿](design/pro8-cast-optimization-review/index.html)、[设计说明](design/pro8-cast-optimization-review/README.md)、[协议与兼容矩阵](design/pro8-cast-optimization-review/protocol.md)及 [O0/O1 证据与预算](acceptance/pro8-cast-optimization-o0-o1.md)。控制台前台 924 系统触区已读回，Cast 沉浸态边缘、真实四触点、搜狗回调和新交互性能留作真机验证，四指默认关闭。等待用户确认设计与 Logo 后进入 O2，人工验收统一在最后，合并、推送、部署分别等明确授权。
 
+## 2026-12-04 · Cast 优化 O1 第二版
+
+复看工作树本地原片 uu-recording.mp4。第二版改用半透明鼠标形状，左键点按／连点／按住滑动，松手释放；右键、可点按的滚轮、相对指针区和浮窗把手各自分流。Dock 新增三枚可编辑键位。Logo A 增大主体，大尺寸实心前屏镂空两个 AI 几何，小尺寸使用单色实心前屏。评审包含雾面烟灰、实色石墨和珐琅亮边，推荐雾面烟灰。浏览器已通过比例与安全区、鼠标触点、快捷键持久化和 Logo 大小尺寸检查。原片独立保留本地。当前等待第二版确认，生产实现按 O2 门禁，合并、推送和部署继续分别等授权。[第二版交互及预览](design/pro8-cast-optimization-review/README.md) · [原片与鼠标状态机](design/pro8-cast-optimization-review/mouse-reference.md) · [材质与真机口径](design/pro8-cast-optimization-review/materials.md)
+
 ## Cast Phase 总览 · 2026-12-03
 
 | Phase | 工作内容 | 当前进度 |

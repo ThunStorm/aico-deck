@@ -5,7 +5,7 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const state = {
   page: 'cast', tab: 'connection', mode: '主屏镜像', source: 'Mac 主屏', quality: '标准',
   dock: true, mouse: false, keyboard: false, focus: false, needsReview: false, held: false,
-  zoom: 1, panX: 0, panY: 0, scale: 1, x: null, y: null, px: .55, py: .47,
+  zoom: 1, panX: 0, panY: 0, scale: 1, x: null, y: null, px: .18, py: .34,
   scenario: 'live', top: 40, width: 1280, height: 800, bottom: 23, side: 30,
   initialized: false, native: false, sound: true, clipboard:false
 };
@@ -15,11 +15,32 @@ const icons = {
   fit: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
   mode: '<rect x="2" y="4" width="14" height="11" rx="2"/><path d="M6 19h7m-4-4v4m9-12h2a2 2 0 012 2v11H10"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  source: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  sound: '<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 010 6m2-8a7 7 0 010 10"/>',
+  mute: '<path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/>',
+  quality: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 9v6m0-3h3m0-3v6m4-6h2a2 2 0 010 6h-2z"/>',
+  diagnose: '<path d="M2 13h4l3-7 4 13 3-6h6"/>',
+  watch: '<path d="M2 12s4-5 10-5 10 5 10 5-4 5-10 5-10-5-10-5Z"/><circle cx="12" cy="12" r="2"/>',
+  empty: '<path d="M12 6v12M6 12h12"/>',
   hide: '<path d="m5 15 7-7 7 7"/>'
 };
-all('[data-icon]').forEach(el => {
-  el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[el.dataset.icon] + '</svg>';
-});
+function icon(el,key) {
+  el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[key] + '</svg>';
+}
+all('[data-icon]').forEach(el => icon(el,el.dataset.icon));
+const shortcutOptions={
+  source:['来源','source'],sound:['声音','sound'],quality:['画质','quality'],
+  diagnose:['诊断','diagnose'],watch:['仅观看','watch'],empty:['空键位','empty']
+};
+const defaultShortcuts=()=>['source','sound','quality'].map(action=>({action,label:''}));
+let shortcuts=defaultShortcuts();
+try{
+  const saved=JSON.parse(localStorage.getItem('cast-review-shortcuts-v2'));
+  if(Array.isArray(saved) && saved.length===3 && saved.every(slot=>slot && Object.prototype.hasOwnProperty.call(shortcutOptions,slot.action) && typeof slot.label==='string')) shortcuts=saved;
+}catch{}
+const dockButtonCount=find('dock').querySelectorAll('button').length;
+const dockWidth=dockButtonCount*54+(dockButtonCount-1)*4;
+const dockHeight=dockButtonCount*48+(dockButtonCount-1)*4;
 const notices = {
   waiting: ['正在切换来源', '收到当前来源的首帧后，鼠标和键盘恢复。', '演示首帧'],
   recover: ['USB 连接已断开', '重新连接后，可继续观看与操作。输入已释放。', '重新连接'],
@@ -45,7 +66,7 @@ function sizeStage() {
   state.top = find('immersive').checked ? 0 : 40;
   let y = centerY;
   let anchor = '上侧悬浮';
-  let dx = state.width - state.side - 344 - 6;
+  let dx = state.width - state.side - dockWidth - 6;
   let dy = state.top + 4;
   let vertical = false;
   const topNeed = state.top + 56;
@@ -54,14 +75,14 @@ function sizeStage() {
   if (centerY >= topNeed || (!state.keyboard && left === 0 && centerY > 0 && endBar - delta >= bottomReserve)) {
     anchor = delta ? '顶部黑边 · 最小纵移 ' + delta + ' px' : '顶部黑边';
     y += delta;
-    dx = (state.width - 344) / 2;
-  } else if (left >= state.side + 54 + 12 && available - state.top - bottomReserve >= 318) {
+    dx = (state.width - dockWidth) / 2;
+  } else if (left >= state.side + 54 + 12 && available - state.top - bottomReserve >= dockHeight+10) {
     anchor = '右侧黑边';
     vertical = true;
-    dy = Math.max(state.top + 6, Math.floor((available - 308) / 2));
+    dy = Math.max(state.top + 6, Math.floor((available - dockHeight) / 2));
     dx = Math.floor((state.width - left + state.width - state.side - 54) / 2);
   }
-  state.rect = { left, y, width, height, available, dx, dy };
+  state.rect = { left, y, width, height, available, dx, dy, vertical };
   Object.assign(video.style, {left: left+'px', top: y+'px', width: width+'px', height: height+'px'});
   const sampleWidth = Math.min(width,Math.max(0,height-31)*1200/720);
   const sampleHeight = sampleWidth*720/1200;
@@ -74,7 +95,7 @@ function sizeStage() {
   dock.classList.toggle('vertical', vertical);
   dock.style.left = dx+'px'; dock.style.top = dy+'px';
   const handle = find('handle');
-  handle.style.left = (vertical ? dx : dx+296)+'px';
+  handle.style.left = (vertical ? dx : dx+dockWidth-48)+'px';
   handle.style.top = dy+'px';
   find('geometry').textContent = width+' × '+height+' · '+anchor+' · x '+left+', y '+y;
   find('guideLayer').querySelector('.top').style.height = state.top+'px';
@@ -93,24 +114,37 @@ function defaultView() {
   if (state.rect) transform();
 }
 function releaseMouse(message) {
-  state.held = false;
-  find('drag').setAttribute('aria-pressed','false');
-  find('mouseStatus').textContent = message || '按键已释放';
+  const gesture=mouseGesture;
+  mouseGesture=null;
+  state.held=false;
+  demoSelection=undefined;
+  if (gesture && mouseControl.hasPointerCapture(gesture.id)) mouseControl.releasePointerCapture(gesture.id);
+  all('[data-mouse][data-down]').forEach(zone=>zone.removeAttribute('data-down'));
+  if(message || gesture) reportMouse(message || '按键已释放');
 }
 function placeMouse() {
-  const {left, available} = state.rect;
-  const mouse = find('mouse');
-  const maxX = state.width - state.side - mouse.offsetWidth - 6;
-  const maxY = available - (state.keyboard ? 0 : state.bottom) - mouse.offsetHeight - 6;
-  const parked = left - state.side >= mouse.offsetWidth + 12;
-  if (state.x === null) {
-    mouse.style.left = (parked ? state.side + 6 : maxX - 18)+'px';
-    mouse.style.top = Math.max(state.top+60, maxY-24)+'px';
-    find('park').title = parked ? '停靠在左侧黑边' : '停在默认安全位置';
-  } else {
-    mouse.style.left = clamp(state.x,state.side+6,maxX)+'px';
-    mouse.style.top = clamp(state.y,state.top+4,maxY)+'px';
+  const {left, available, dx, dy, vertical} = state.rect;
+  const mouse=find('mouse');
+  if(mouse.hidden) return;
+  const minX=state.side+6, minY=state.top+4;
+  const maxX=state.width-state.side-mouse.offsetWidth-6;
+  const maxY=available-(state.keyboard?0:state.bottom)-mouse.offsetHeight-6;
+  const parked=left-state.side>=mouse.offsetWidth+12;
+  let x=clamp(state.x??(parked?minX:maxX-18),minX,maxX);
+  let y=clamp(state.y??(maxY-28),minY,maxY);
+  const w=mouse.offsetWidth,h=mouse.offsetHeight;
+  const dw=state.dock?(vertical?54:dockWidth):48;
+  const dh=state.dock?(vertical?dockHeight:48):48;
+  const dockX=state.dock||vertical?dx:dx+dockWidth-48;
+  if(x<dockX+dw+4 && x+w>dockX-4 && y<dy+dh+4 && y+h>dy-4) {
+    const candidates=[[dockX-w-4,y],[dockX+dw+4,y],[x,dy-h-4],[x,dy+dh+4]]
+      .filter(([cx,cy])=>cx>=minX&&cx<=maxX&&cy>=minY&&cy<=maxY);
+    candidates.sort(([ax,ay],[bx,by])=>Math.hypot(ax-x,ay-y)-Math.hypot(bx-x,by-y));
+    if(candidates.length) [x,y]=candidates[0];
   }
+  mouse.style.left=x+'px';mouse.style.top=y+'px';
+  find('mouseStatus').style.left=x+'px';
+  find('mouseStatus').style.top=(y+h+34<=available-state.bottom?y+h+5:y-30)+'px';
 }
 function updateFocus() {
   const target = find('remoteText');
@@ -120,10 +154,20 @@ function updateFocus() {
   find('localInput').disabled = state.needsReview || state.scenario === 'legacy';
 }
 function render() {
+  find('stage').dataset.material=find('material').value;
+  const sample=find('sample').value;
+  find('remote').dataset.sample=sample;
+  find('sourceClip').hidden=sample!=='photo';
+  find('demoDocument').hidden=sample==='photo';
+  find('mouseStatus').hidden=!state.mouse;
+  if(!state.mouse) find('demoMenu').hidden=true;
+  renderShortcuts();
   find('dock').hidden = !state.dock;
   find('handle').hidden = state.dock;
   find('mouse').hidden = !state.mouse;
   find('cursor').style.display = state.mouse ? 'block' : 'none';
+  find('cursor').style.left=state.px*100+'%';
+  find('cursor').style.top=state.py*100+'%';
   find('keyboard').hidden = !state.keyboard;
   find('guideLayer').hidden = !find('guides').checked;
   const nextMode = state.mode === '独立扩展屏' ? '镜像' : '扩展';
@@ -151,6 +195,7 @@ function setScenario(value) {
   find('scenario').value = value;
   if (value !== 'live') {
     releaseMouse();
+    lastTap=null;
     state.focus = false;
     clearComposition();
   }
@@ -231,8 +276,11 @@ function edit(key) {
 function action(name) {
   if (name === 'mouse' && allowsControl()) {
     state.mouse = !state.mouse;
-    if (state.mouse) closeKeyboard();
-    else releaseMouse();
+    if (state.mouse) {
+      closeKeyboard();
+      if(!find('mouseStatus').textContent) reportMouse('按住左键拖拽 · 中央把手移动浮窗');
+    }
+    else {releaseMouse();lastTap=null;}
     find('cursor').style.display = state.mouse ? 'block':'none';
   } else if (name === 'keyboard' && allowsControl()) {
     if (state.keyboard) closeKeyboard();
@@ -257,7 +305,12 @@ document.addEventListener('click',event => {
   if (button.dataset.quality) { state.quality=button.dataset.quality; showDrawer('画质'); }
   if (button.dataset.word) commit(button.dataset.word);
   if (button.dataset.letter) commit(button.dataset.letter);
-  if (button.dataset.click) find('mouseStatus').textContent='已派发 · '+button.dataset.click;
+  if (button.dataset.slot !== undefined) runShortcut(Number(button.dataset.slot));
+  if (button.dataset.materialChoice) {
+    find('material').value=button.dataset.materialChoice;
+    page('cast');
+    if(!state.mouse) action('mouse');
+  }
   if (button.dataset.key) {
     if (button.hasAttribute('aria-pressed')) button.setAttribute('aria-pressed',button.getAttribute('aria-pressed')!=='true');
     else edit(button.dataset.key);
@@ -267,13 +320,6 @@ find('handle').onclick = () => {state.dock=true;render();find('dock').querySelec
 find('closeKeyboard').onclick = () => {closeKeyboard();render();};
 find('remoteText').onclick = bindFocus;
 find('remoteText').onkeydown = event => {if(event.key==='Enter') bindFocus();};
-find('park').onclick = () => {state.x=null;placeMouse();};
-find('release').onclick = () => releaseMouse();
-find('drag').onclick = () => {
-  if (state.held) return releaseMouse();
-  state.held = true; find('drag').setAttribute('aria-pressed','true');
-  find('mouseStatus').textContent = '左键已按住 · 移动操作面后释放';
-};
 find('cancelComposition').onclick = clearComposition;
 find('backspace').onclick = () => edit('退格');
 find('fn').onclick = () => {find('functionKeys').hidden=!find('functionKeys').hidden;sizeStage();};
@@ -296,40 +342,159 @@ find('resolve').onclick = () => {
   if (value==='timeout' || (value==='live' && state.needsReview)) state.needsReview=false;
   setScenario('live');
 };
-for (const id of ['ratio','immersive','guides']) find(id).onchange=()=>{if(id==='ratio')defaultView();render();};
+for (const id of ['ratio','immersive','guides','material','sample']) find(id).onchange=()=>{if(id==='ratio')defaultView();render();};
 find('scenario').onchange = event => setScenario(event.target.value);
 find('native').onclick = () => {
   state.native=!state.native;
   find('native').setAttribute('aria-pressed',state.native);
   scaleStage();
 };
-function drag(el, callback) {
-  let last;
-  el.onpointerdown = event => {last=event;el.setPointerCapture(event.pointerId);};
-  el.onpointermove = event => {
-    if (!last || last.pointerId!==event.pointerId) return;
-    callback((event.clientX-last.clientX)/state.scale,(event.clientY-last.clientY)/state.scale);
-    last=event;
-  };
-  el.onpointerup = () => {last=null;};
-  el.onpointercancel = () => {last=null;releaseMouse();};
+const mouseControl = find('mouse');
+const demoLines = all('#demoText p span');
+let mouseGesture;
+let lastTap;
+let demoSelection;
+
+function reportMouse(message) {
+  find('mouseStatus').textContent = message;
 }
-drag(find('grip'),(dx,dy) => {
-  state.x = find('mouse').offsetLeft+dx; state.y = find('mouse').offsetTop+dy;
-  placeMouse();
+
+function setMark(start, end) {
+  for (let i = 0; i < demoLines.length; i++) {
+    const line = demoLines[i];
+    const text = line.textContent;
+    const from = clamp(Math.min(start, end)-i*100,0,text.length);
+    const to = clamp(Math.max(start, end)-i*100,0,text.length);
+    if (to === from) {
+      if (line.querySelector('mark')) line.textContent = text;
+      continue;
+    }
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(from,to);
+    line.replaceChildren(text.slice(0,from),mark,text.slice(to));
+  }
+}
+
+function cursorIndex() {
+  const picture = find('picture').getBoundingClientRect();
+  const x = picture.left+state.px*picture.width;
+  const y = picture.top+state.py*picture.height;
+  let nearest = 0;
+  let distance = Infinity;
+  for (let i=0;i<demoLines.length;i++) {
+    const box=demoLines[i].getBoundingClientRect();
+    const delta=Math.abs(y-(box.top+box.bottom)/2);
+    if(delta<distance){distance=delta;nearest=i;}
+  }
+  const line=demoLines[nearest];
+  const box=line.getBoundingClientRect();
+  return nearest*100 + Math.round(clamp((x-box.left)/Math.max(box.width,1),0,1)*line.textContent.length);
+}
+
+function movePointer(dx,dy) {
+  state.px=clamp(state.px+dx/state.rect.width,0,.985);
+  state.py=clamp(state.py+dy/state.rect.height,0,.975);
+  find('cursor').style.left=state.px*100+'%';
+  find('cursor').style.top=state.py*100+'%';
+  if(state.held && demoSelection!==undefined) setMark(demoSelection,cursorIndex());
+}
+
+function scrollDemo(dy) {
+  if (!dy) return;
+  find('demoText').scrollBy({top:dy*1.35});
+  reportMouse(dy>0?'向下滚动':'向上滚动');
+}
+
+function tapMouse(kind) {
+  if (kind !== 'right') find('demoMenu').hidden=true;
+  if (kind === 'left') {
+    const now=performance.now();
+    const double=lastTap && now-lastTap.time<400 && Math.hypot(state.px-lastTap.x,state.py-lastTap.y)<.012;
+    lastTap=double?null:{time:now,x:state.px,y:state.py};
+    const index=cursorIndex();
+    setMark(index,double?index+5:index);
+    reportMouse(double?'左键双击':'左键单击');
+  } else if(kind==='right') {
+    lastTap=null;
+    const menu=find('demoMenu');
+    menu.hidden=false;
+    menu.style.left=clamp(state.rect.width*state.px,0,state.rect.width-menu.offsetWidth)+'px';
+    menu.style.top=clamp(state.rect.height*state.py,0,state.rect.height-menu.offsetHeight)+'px';
+    reportMouse('右键单击');
+  } else if(kind==='wheel') {
+    lastTap=null;
+    reportMouse('中键单击');
+  } else if(kind==='grip') {
+    state.x=null; state.y=null; placeMouse();
+    reportMouse('浮窗已归位');
+  }
+}
+
+mouseControl.addEventListener('pointerdown',event => {
+  const zone=event.target.closest('[data-mouse]');
+  if (event.button!==0 || !zone || !state.mouse || !allowsControl()) return;
+  if (mouseGesture) {releaseMouse('触点变化 · 左键释放'); return;}
+  const origin=[event.clientX,event.clientY];
+  mouseGesture={id:event.pointerId,zone,origin,last:origin,moved:false};
+  mouseControl.setPointerCapture(event.pointerId);
+  zone.setAttribute('data-down','');
+  find('demoMenu').hidden=true;
 });
-drag(find('pad'),(dx,dy) => {
-  state.px = clamp(state.px+dx/state.rect.width,0,.99);
-  state.py = clamp(state.py+dy/state.rect.height,0,.98);
-  find('cursor').style.display='block';
-  find('cursor').style.left=state.px*100+'%'; find('cursor').style.top=state.py*100+'%';
-  find('mouseStatus').textContent = state.held ? '拖拽中 · 点释放结束' : '相对移动';
+mouseControl.addEventListener('pointermove',event => {
+  const g=mouseGesture;
+  if(!g || g.id!==event.pointerId) return;
+  const kind=g.zone.dataset.mouse;
+  const offset=[(event.clientX-g.origin[0])/state.scale,(event.clientY-g.origin[1])/state.scale];
+  if(!g.moved && Math.hypot(...offset)<7) return;
+  const dx=(event.clientX-g.last[0])/state.scale;
+  const dy=(event.clientY-g.last[1])/state.scale;
+  if(!g.moved) {
+    g.moved=true;
+    lastTap=null;
+    if(kind==='left') {
+      state.held=true;
+      demoSelection=cursorIndex();
+    }
+  }
+  g.last=[event.clientX,event.clientY];
+  if(kind==='grip') {
+    state.x=mouseControl.offsetLeft+dx;
+    state.y=mouseControl.offsetTop+dy;
+    placeMouse();
+    reportMouse('移动浮窗');
+  } else if(kind==='wheel') {
+    scrollDemo(dy);
+  } else if(kind==='left'||kind==='body') {
+    movePointer(dx,dy);
+    reportMouse(state.held?'左键按住 · 选中拖拽':'相对移动指针');
+  }
 });
-drag(find('wheel'),(_,dy)=>{find('mouseStatus').textContent=dy>0?'向下滚动':'向上滚动';});
-find('wheel').onwheel = event => {
+mouseControl.addEventListener('pointerup',event=>{
+  const g=mouseGesture;
+  if(!g || g.id!==event.pointerId) return;
+  const wasDragging=state.held;
+  releaseMouse(wasDragging?'左键已释放 · 保留选区':'');
+  if (!g.moved) tapMouse(g.zone.dataset.mouse);
+});
+for(const name of ['pointercancel','lostpointercapture']){
+  mouseControl.addEventListener(name,event=>{
+    if(mouseGesture?.id===event.pointerId) releaseMouse('输入已取消 · 按键释放');
+  });
+}
+mouseControl.addEventListener('click',event=>{
+  const zone=event.target.closest('[data-mouse]');
+  if(zone && event.detail===0 && state.mouse) tapMouse(zone.dataset.mouse);
+});
+find('wheel').addEventListener('wheel',event=>{
   event.preventDefault();
-  find('mouseStatus').textContent = event.deltaY>0?'向下滚动':'向上滚动';
-};
+  if(!state.held) scrollDemo(event.deltaY);
+},{passive:false});
+find('stage').addEventListener('pointerdown',event=>{
+  if(!mouseGesture || mouseGesture.id===event.pointerId) return;
+  releaseMouse('触点变化 · 左键释放');
+  lastTap=null;
+  event.stopPropagation();
+},true);
 const contact = new Map();
 let gesture;
 const picture = find('picture');
@@ -381,6 +546,7 @@ picture.addEventListener('wheel',event=>{
   zoomAt(clamp(state.zoom*Math.exp(-event.deltaY*.008),1,3),(event.clientX-r.left)/state.scale,(event.clientY-r.top)/state.scale);
 },{passive:false});
 window.addEventListener('blur',()=>releaseMouse());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseMouse();});
 window.addEventListener('keydown',event=>{
   if(event.key!=='Escape') return;
   if (!find('drawer').hidden) find('drawer').hidden = true;
@@ -392,9 +558,55 @@ const sourceRows = [
   ['Mac 主屏','主屏镜像'],['Pro 8 扩展屏','独立扩展屏'],
   ['文本编辑 · 截图测试','应用窗口'],['浏览器 · 合成窗口','应用窗口']
 ];
-function showDrawer(title) {
+function renderShortcuts() {
+  all('[data-slot]').forEach(el=>{
+    const slot=Number(el.dataset.slot);
+    const {action,label}=shortcuts[slot];
+    const [name,graphic]=shortcutOptions[action];
+    const iconName=action==='sound'&&!state.sound?'mute':graphic;
+    const caption=label || (action==='empty'?'+':action==='sound'&&!state.sound?'静音':name);
+    const span=el.querySelector('span');
+    if(span.textContent!==caption) span.textContent=caption;
+    el.title=(label?label+' · ':'')+name;
+    el.setAttribute('aria-label', '快捷键 '+(slot+1)+' · '+el.title);
+    el.disabled=action==='sound'&&['waiting','recover','screen'].includes(state.scenario);
+    el.classList.toggle('is-active',(action==='watch'&&state.scenario==='watch')||(action==='sound'&&!state.sound));
+    const glyph=el.querySelector('i');
+    if (glyph.dataset.icon!==iconName) {glyph.dataset.icon=iconName;icon(glyph,iconName);}
+  });
+}
+function runShortcut(index) {
+  const {action}=shortcuts[index];
+  if(action==='sound') {state.sound=!state.sound;renderShortcuts();}
+  else if(action==='source') showDrawer('来源');
+  else if(action==='quality') showDrawer('画质');
+  else if(action==='diagnose') showDrawer('诊断');
+  else if(action==='watch') showDrawer('仅观看');
+  else if(action==='empty') showDrawer('编辑快捷栏',index);
+}
+function shortcutForm() {
+  const fields=shortcuts.map(({action,label},i)=>{
+    const choices=Object.entries(shortcutOptions).map(([key,[name]])=>
+      '<option value="'+key+'"'+(key===action?' selected':'')+'>'+name+'</option>').join('');
+    return '<div class="shortcut-row"><label for="shortcut-action-'+i+'">快捷键 '+(i+1)+'</label>'+
+      '<select id="shortcut-action-'+i+'">'+choices+'</select>'+
+      '<input id="shortcut-label-'+i+'" aria-label="快捷键 '+(i+1)+' 的显示名" maxlength="4" placeholder="显示名（选填，最多 4 字）"></div>';
+  }).join('');
+  return '<form id="shortcutForm">'+fields+'<div class="shortcut-actions"><button type="submit">保存</button>'+
+    '<button id="resetShortcuts" type="button">恢复默认</button></div></form>';
+}
+function saveShortcutSettings() {
+  const inputs=all('.shortcut-row');
+  shortcuts=inputs.map((row,i)=>({action:find('shortcut-action-'+i).value,label:find('shortcut-label-'+i).value.trim()}));
+  try{localStorage.setItem('cast-review-shortcuts-v2',JSON.stringify(shortcuts));}catch{}
+  renderShortcuts();
+  find('drawer').hidden=true;
+  find('dock').querySelector('[data-slot]').focus();
+}
+function showDrawer(title,slot=0) {
+  releaseMouse();
   const drawer = find('drawer');
-  const cast = ['来源','画质','声音','Mac 操作','诊断','仅观看','工具设置','键盘／剪贴板'];
+  const cast = ['来源','画质','声音','Mac 操作','诊断','仅观看','编辑快捷栏','工具设置','键盘／剪贴板'];
   const values = ['省资源','标准','文字优先','自动'];
   const top = '<div class="rail"><h2>'+title+'</h2>'+button('关闭','id="closeDrawer"')+'</div>';
   let body;
@@ -421,6 +633,8 @@ function showDrawer(title) {
       body='<p>关闭对 Mac 的键鼠控制。</p>'+button(state.scenario==='watch'?'恢复控制':'启用仅观看','id="watchToggle"');break;
     case '工具设置':
       body='<p>工具位置随画面比例自动布局。</p><p>四指切换待 X08A 实测。可使用 Dock 模式按钮。</p><p>输入灵敏度、滚动方向、辅助菜单与剪贴板沿用现有位置。</p>';break;
+    case '编辑快捷栏':
+      body=shortcutForm();break;
     case '键盘／剪贴板':
       body='<p>剪贴板默认关闭。启用后可显式选择传输方向。</p><label><input type="checkbox" id="enableClipboard" '+(state.clipboard?'checked':'')+'> 启用剪贴板</label><p>'+button('发送到 Mac',state.clipboard?'data-copy="发送到 Mac"':'disabled')+' '+button('从 Mac 获取',state.clipboard?'data-copy="从 Mac 获取"':'disabled')+'</p><p id="clipboardStatus" aria-live="polite"></p>';break;
     case '旧版兼容':
@@ -430,6 +644,16 @@ function showDrawer(title) {
   drawer.hidden=false;
   find('closeDrawer').onclick=()=>{drawer.hidden=true;find('dock').querySelector('[data-action="menu"]').focus();};
   find('closeDrawer').focus();
+  if(find('shortcutForm')){
+    shortcuts.forEach(({label},i)=>{find('shortcut-label-'+i).value=label;});
+    find('shortcutForm').onsubmit=event=>{event.preventDefault();saveShortcutSettings();};
+    find('resetShortcuts').onclick=()=>{
+      defaultShortcuts().forEach(({action,label},i)=>{
+        find('shortcut-action-'+i).value=action;find('shortcut-label-'+i).value=label;
+      });
+    };
+    find('shortcut-action-'+slot).focus();
+  }
   if(find('searchSource'))find('searchSource').oninput=event=>{
     find('sourceRows').querySelectorAll('button').forEach(row=>{
       row.hidden=!row.textContent.toLowerCase().includes(event.target.value.toLowerCase().trim());
@@ -476,36 +700,52 @@ function macBody() {
 }
 const sample=(id,size,template=false)=>'<canvas data-mark="'+id+'"'+(template?' class="template"':'')+' width="'+size+'" height="'+size+'"></canvas>';
 function logoBody() {
-  return '<h2>Logo 备选</h2><table class="mark-table"><thead><tr><th>使用位置</th><th>A · 双屏</th><th>B · 两端靠拢</th></tr></thead><tbody>'+
-    [['Android Launcher · 48 / 32 dp',48,32],['Android Cast · 48 / 24 dp',48,24],['Mac App / Dock · 96 / 32 pt',96,32]].map(([label,a,b])=>
-      '<tr><th>'+label+'</th>'+['A','B'].map(id=>'<td><div class="mark-samples">'+sample(id,a)+sample(id,b)+'</div></td>').join('')+'</tr>').join('')+
-    '<tr><th>Mac 菜单栏 · 18 / 16 pt</th>'+['A','B'].map(id=>'<td><div class="mark-samples"><div class="mark-light">'+sample(id,18,true)+'</div><div class="mark-dark">'+sample(id,16,true)+'</div></div></td>').join('')+'</tr></tbody></table>'+
-    '<p>A 保留清楚的前后屏轮廓，推荐作为 Cast 和扩展模式的共同视觉。B 用对向轮廓表达设备配对，适合强调 USB 协作。</p><small>Android 图形居中放入自适应图标安全区；Mac 菜单栏采用单色模板，随系统亮暗切换。</small>';
+  return '<h2>Logo A · 双屏</h2><div class="mark-hero">'+sample('A',148)+
+    '<p>实心前屏承托两枚镂空几何。三角与平行四边形组成 AI，后屏保留轮廓。主图形加大至方形画布宽度约 82%。</p></div>'+
+    '<table class="mark-table"><thead><tr><th>位置</th><th>实际尺寸预览</th><th>细节</th></tr></thead><tbody>'+
+    [['Android Launcher · 48 / 32 dp',48,32,'几何镂空'],['Android Cast · 48 / 24 dp',48,24,'24 dp 使用实心'],['Mac App / Dock · 96 / 32 pt',96,32,'几何镂空']].map(([label,a,b,detail])=>
+      '<tr><th>'+label+'</th><td><div class="mark-samples">'+sample('A',a)+sample('A',b)+'</div></td><td>'+detail+'</td></tr>').join('')+
+    '<tr><th>Mac 菜单栏 · 18 / 16 pt</th><td><div class="mark-samples"><div class="mark-light">'+sample('A',18,true)+
+    '</div><div class="mark-dark">'+sample('A',16,true)+'</div></div></td><td>单色，前屏直接涂实</td></tr></tbody></table>';
 }
 function drawMarks() {
   all('canvas[data-mark]').forEach(canvas=>{
     const unit=canvas.width/100;
-    const context=canvas.getContext('2d');
-    context.scale(unit,unit);
+    const g=canvas.getContext('2d');
+    g.setTransform(unit,0,0,unit,0,0);
+    g.clearRect(0,0,100,100);
     const template=canvas.classList.contains('template');
-    const dark=canvas.closest('.mark-light');
-    const id=canvas.dataset.mark;
-    if(!template) {
-      context.fillStyle=id==='A'?'#17333b':'#272d4a';context.fillRect(0,0,100,100);
-    }
-    context.strokeStyle=template?(dark?'#12191f':'#f5f8fa'):(id==='A'?'#a7eee3':'#dadedf');
-    context.lineWidth=template?9:5;context.lineCap='round';context.lineJoin='round';
-    context.beginPath();
-    if(id==='A'){
-      context.moveTo(64,29);context.lineTo(24,29);context.lineTo(24,64);context.lineTo(34,64);
-      context.moveTo(43,44);context.lineTo(77,44);context.lineTo(77,71);context.lineTo(43,71);context.closePath();
-    }else{
-      context.moveTo(37,27);context.lineTo(24,27);context.lineTo(24,73);context.lineTo(37,73);
-      context.moveTo(63,27);context.lineTo(76,27);context.lineTo(76,73);context.lineTo(63,73);
-      context.moveTo(39,50);context.lineTo(61,50);context.moveTo(54,43);context.lineTo(61,50);context.lineTo(54,57);
-    }
-    context.stroke();
+    const simple=template||canvas.width<32;
+    const ink=template?(canvas.closest('.mark-light')?'#141c1d':'#f4f8f7'):'#aff5e7';
+    canvas.style.backgroundColor=template?'transparent':'#17333c';
+    g.strokeStyle=ink;g.fillStyle=ink;
+    g.lineWidth=simple?8:6;g.lineCap='round';g.lineJoin='round';
+    g.beginPath();
+    g.moveTo(69,14);g.lineTo(12,14);g.lineTo(12,72);g.lineTo(29,72);
+    g.stroke();
+    g.beginPath();
+    g.roundRect(29,30,62,55,3);
+    g.fill();
+    if(simple)return;
+    g.globalCompositeOperation='destination-out';
+    g.beginPath();
+    g.moveTo(49,47);g.lineTo(41,68);g.lineTo(58,68);g.closePath();
+    g.moveTo(56,47);g.lineTo(64,47);g.lineTo(75,68);g.lineTo(67,68);g.closePath();
+    g.fill();
+    g.globalCompositeOperation='source-over';
   });
+}
+const materials={
+  fog:['雾面烟灰','半透明单色填充，边缘细描线。推荐。'],
+  ink:['实色石墨','高对比实色快捷栏，鼠标保留浅透。'],
+  rim:['珐琅亮边','固定渐变和亮边，轮廓更接近实体按键。']
+};
+function materialBody() {
+  const swatch=(key,light)=>'<div class="material-test'+(light?' light':'')+'"><div class="material-pill stage" data-material="'+key+'"><button>鼠标</button><button>键盘</button><button>适应</button></div></div>';
+  return '<h2>控件材质</h2><p>同一组控件，分别叠在深、浅内容上。</p><div class="material-grid">'+
+    Object.entries(materials).map(([key,[name,description]])=>'<section class="material-card"><h3>'+name+'</h3>'+
+      swatch(key,false)+swatch(key,true)+'<p>'+description+'</p>'+button('带到投屏预览','data-material-choice="'+key+'"')+'</section>').join('')+
+    '</div><p>三个方向都使用静态填色。视频层继续由现有 SurfaceView 直接显示。</p><p><a href="materials.md">查看 X08A 性能影响与测法 ↗</a></p>';
 }
 const references=[
   ['投屏主界面','01-cast-main.png'],['原控制台','03-control-deck.png'],['Agent','04-agent-status.png'],
@@ -528,7 +768,7 @@ function page(name) {
   const secondary=find('secondary');
   secondary.classList.add('secondary');
   secondary.hidden=name==='cast';
-  const builders={system:consoleBody,mac:macBody,marks:logoBody,references:referenceBody};
+  const builders={system:consoleBody,mac:macBody,marks:logoBody,materials:materialBody,references:referenceBody};
   if(name==='cast'){render();}
   else{
     closeKeyboard(); releaseMouse(); state.mouse=false; find('drawer').hidden=true;
@@ -541,7 +781,7 @@ function page(name) {
     if(find('macPermissions'))find('macPermissions').onclick=()=>{find('macHint').textContent='打开 Mac 系统设置 → 隐私与安全性，检查屏幕录制与辅助功能。';};
   }
   find('footnote').textContent=name==='cast'
-    ? '交互样机 · 在触屏设备上可试双指缩放。电脑用 Alt / Ctrl + 滚轮模拟缩放。四指暂由 Dock 的同层按钮演示。'
+    ? '交互样机 · 按住鼠标左键滑动，松手结束拖拽。更多 → 编辑快捷栏。电脑用 Alt / Ctrl + 滚轮模拟缩放。四指暂由 Dock 的同层按钮演示。'
     : '1280 × 800 评审画布 · 所有连接、窗口和权限状态均为模拟。';
 }
 function scaleStage() {
