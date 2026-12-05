@@ -32,7 +32,7 @@ final class CastMousePanel extends View {
         super(context);
         this.actions = actions;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
-        setContentDescription("虚拟鼠标，左键拖拽，滚轮四向滚动，中央把手移动浮窗，下半部分移动指针");
+        setContentDescription("虚拟鼠标，左键拖拽，滚轮四向滚动，中央把手移动浮窗，下半部分同步移动指针和浮窗");
         setFocusable(true);
     }
 
@@ -111,7 +111,7 @@ final class CastMousePanel extends View {
                 float nowX = event.getRawX(), nowY = event.getRawY();
                 if (!moved && Math.hypot(nowX-originX,nowY-originY) < slop) break;
                 moved = true;
-                if (zone == LEFT || zone == MOVE_FLOAT) {
+                if (zone == LEFT || zone == MOVE_FLOAT || zone == POINTER) {
                     actions.relocate(floatX+nowX-originX,floatY+nowY-originY);
                 }
                 if (zone == LEFT && !holding) {

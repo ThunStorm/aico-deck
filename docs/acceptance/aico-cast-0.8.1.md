@@ -31,3 +31,15 @@
 | Android 0.8.0/16 回退 | aea93a40a0d7442afbd9f2fa3188919a8dbe7837196b7853b3d6cd3b2c22d1a6 |
 
 原始实测记录存放在本地 build/release-0.8.1。初次迁移后复验录屏、辅助功能、USB 与音频；日常更新重用固定目录与原签名要求。
+
+## Aico Cast 0.8.2/17 · 下半区跟手补正
+
+2026-12-06，X08A 924 与固定入口 /Applications/Aico Cast.app 同签名升级。下半区滑过系统触摸阈值后，复用左键的本地浮窗位置更新，并依旧发相对指针 MOVE。左键按下、抬起和中央把手的分工保留。受控 Cocoa 窗口记录到同一次拖动中浮窗与指针均偏移 (−84, −42)，Mac 只收到移动事件；中央把手动作中指针保持原位。签名 APK 实际回拉一致，Mac 严格验签后由现有 Aqua LaunchAgent 拉起。field_auto 全量通过，含 30 次合成重进。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| Android 0.8.2/17 | a16c5c3c4027a294fb18176cb22b97287d4f7f8492ab41aace55296911bc91dd |
+| Mac 0.8.2/17 arm64 | f1599a14d18b70b4d63899ea9e489ebf7c6e41c43591f58204236cc82b5c50d2 |
+| Android 0.8.1/17 回退 | caa78ff035b26ab1cca7409b48fafe3fb0f1b89010d0d36f2ded800a25784bab |
+
+本地日志及签名包在 build/release-0.8.2。回退 Android 用 0.8.1/17（仅提升旧源码构建号，DEX 与 0.8.1 发布 APK 逐字节相同），Mac 用原 0.8.1 ZIP。实体主屏拔下再切换至 UU 仍需现场复验，沿用预发布标记。

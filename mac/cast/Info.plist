@@ -7,8 +7,8 @@
     <key>CFBundleDisplayName</key><string>Aico Cast</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>CastIcon</string>
-    <key>CFBundleShortVersionString</key><string>0.8.1</string>
-    <key>CFBundleVersion</key><string>16</string>
+    <key>CFBundleShortVersionString</key><string>0.8.2</string>
+    <key>CFBundleVersion</key><string>17</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSAppleEventsUsageDescription</key><string>在 Mac 上确认后请求睡眠，或打开 macOS 的重新启动及关机对话框。</string>
     <key>LSUIElement</key><true/>
