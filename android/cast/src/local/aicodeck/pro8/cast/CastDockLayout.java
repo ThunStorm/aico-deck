@@ -15,6 +15,20 @@ final class CastDockLayout {
         this.videoOffset = videoOffset;
     }
 
+    static int topInset(boolean fullscreen, int windowInset, int cutoutInset) {
+        return Math.max(cutoutInset, fullscreen ? 0 : windowInset);
+    }
+
+    CastDockLayout relocate(int requestedX, int requestedY, int width, int height, int safeTop,
+                            int safeBottom, int safeSide, int margin, int keyWidth, int keyHeight, int keys) {
+        if (inBlack) return this;
+        int left = safeSide + margin, top = safeTop + margin;
+        int right = width - left - keyWidth * (vertical ? 1 : keys);
+        int bottom = height - safeBottom - margin - keyHeight * (vertical ? keys : 1);
+        return new CastDockLayout(Math.max(left, Math.min(right, requestedX)),
+            Math.max(top, Math.min(bottom, requestedY)), vertical, false, 0);
+    }
+
     static CastDockLayout fit(int width, int height, int pictureW, int pictureH,
                               int safeTop, int safeBottom, int safeSide, int margin,
                               int keyWidth, int keyHeight, int keys, int policy, boolean ime) {
@@ -27,7 +41,8 @@ final class CastDockLayout {
         boolean spread = !ime && halfHeight > 0 && halfWidth == 0 &&
             height - pictureH - halfHeight - shift >= safeBottom;
         if (policy != SIDE && rowFits && (halfHeight >= topNeed || spread)) {
-            return new CastDockLayout((width - row) / 2, safeTop + margin, false, true, shift);
+            int y = safeTop + (halfHeight + shift - safeTop - keyHeight) / 2;
+            return new CastDockLayout((width - row) / 2, y, false, true, shift);
         }
         if (policy == TOP && rowFits) {
             return new CastDockLayout((width - row) / 2, safeTop + margin, false, false, 0);

@@ -29,6 +29,7 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.widget.ArrayAdapter;
@@ -59,8 +60,12 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private final Button[] shortcutTools = new Button[3];
     private final String[] shortcuts = new String[3];
     private CastDockLayout dockLayout;
-    private int systemTop, immersiveTop, paintedKeys = -1, paintedOpacity;
+    private int systemTop, cutoutTop, immersiveTop, paintedKeys = -1, paintedOpacity;
     private boolean paintedVertical, mouseOpen, selectMode, switchingWindow, inlineWatch;
+    private boolean dockDragging, dockTouchCancelled;
+    private float dockStartX, dockStartY;
+    private int dockStartLeft, dockStartTop;
+    private int floatingDockX = -1, floatingDockY = -1;
     private final CastFourFinger fourFinger = new CastFourFinger();
     private final int[] gestureIds = new int[4];
     private final float[] gestureX = new float[4], gestureY = new float[4];
@@ -170,12 +175,16 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         root.setOnTouchListener(this::onCanvasTouch);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int top = insets.getSystemWindowInsetTop();
-            if (top != systemTop) {
+            android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            int cutoutInset = cutout == null ? 0 : cutout.getSafeInsetTop();
+            if (top != systemTop || cutoutInset != cutoutTop) {
                 systemTop = top;
+                cutoutTop = cutoutInset;
                 fitVideo();
             }
             return insets;
         });
+        root.setOnSystemUiVisibilityChangeListener(flags -> fitVideo());
 
         panel = new LinearLayout(this);
         panel.setGravity(Gravity.CENTER);
@@ -428,6 +437,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void makeTools() {
         launchTools = dockButton("⋯", "展开快捷栏", () -> setToolsOpen(true));
         root.addView(launchTools, new FrameLayout.LayoutParams(dp(48), dp(48)));
+        launchTools.setOnTouchListener(this::onDockTouch);
         tools = new LinearLayout(this);
         tools.setClickable(true);
         root.addView(tools, new FrameLayout.LayoutParams(-2, -2));
@@ -502,14 +512,55 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         button.setPadding(2,dp(3),2,dp(3));
         setDockIcon(button,glyph);
         tools.addView(button, new LinearLayout.LayoutParams(dp(54), dp(48)));
-        button.setOnTouchListener((view, event) -> {
-            root.removeCallbacks(hideTools);
-            if (event.getActionMasked() == MotionEvent.ACTION_UP ||
-                event.getActionMasked() == MotionEvent.ACTION_CANCEL) scheduleHide();
-            return false;
-        });
+        button.setOnTouchListener(this::onDockTouch);
         button.setOnFocusChangeListener((view, focused) -> scheduleHide());
         return button;
+    }
+
+    private boolean onDockTouch(View key, MotionEvent event) {
+        root.removeCallbacks(hideTools);
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dockDragging = dockTouchCancelled = false;
+                dockStartX = event.getRawX();
+                dockStartY = event.getRawY();
+                if (dockLayout != null) {
+                    dockStartLeft = dockLayout.x;
+                    dockStartTop = dockLayout.y;
+                }
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (dockLayout == null || dockLayout.inBlack || dockTouchCancelled) return dockTouchCancelled;
+                float dx = event.getRawX() - dockStartX, dy = event.getRawY() - dockStartY;
+                if (!dockDragging) {
+                    if (Math.hypot(dx,dy) <= ViewConfiguration.get(this).getScaledTouchSlop()) return false;
+                    releaseInput();
+                    dockDragging = true;
+                    key.setPressed(false);
+                    key.cancelLongPress();
+                }
+                floatingDockX = Math.round(dockStartLeft + dx);
+                floatingDockY = Math.round(dockStartTop + dy);
+                placeTools();
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                dockTouchCancelled = true;
+                key.setPressed(false);
+                key.cancelLongPress();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_UP:
+                boolean consumed = dockDragging || dockTouchCancelled;
+                if (dockDragging && dockLayout != null && !dockLayout.inBlack) {
+                    floatingDockX = dockLayout.x;
+                    floatingDockY = dockLayout.y;
+                }
+                dockDragging = dockTouchCancelled = false;
+                scheduleHide();
+                return consumed;
+            default:
+                return dockDragging || dockTouchCancelled;
+        }
     }
 
     private void setDockIcon(Button button, String glyph) {
@@ -535,7 +586,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private void scheduleHide() {
         if (root == null) return;
         root.removeCallbacks(hideTools);
-        if (toolsOpen && dockLayout != null && !dockLayout.inBlack && displayedGeneration != 0 &&
+        if (!dockDragging && toolsOpen && dockLayout != null && !dockLayout.inBlack && displayedGeneration != 0 &&
             sourcesDialog == null && !choosingSource && !inputPanelVisible() && !mouseOpen &&
             !touch.gesturing() && !tools.hasFocus() &&
             !getSystemService(AccessibilityManager.class).isTouchExplorationEnabled()) {
@@ -556,6 +607,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         CastDockLayout next = CastDockLayout.fit(root.getWidth(), videoAreaHeight, pictureW, pictureH,
             safeTop, safeBottom, dp(30), dp(4), dp(54), dp(48), keys,
             composer ? CastDockLayout.AUTO : immersiveTop, inputPanelVisible());
+        if (!next.inBlack && (dockDragging || (floatingDockX >= 0 && floatingDockY >= 0))) {
+            next = next.relocate(floatingDockX, floatingDockY, root.getWidth(), videoAreaHeight,
+                safeTop,safeBottom,dp(30),dp(4),dp(54),dp(48),keys);
+        }
         dockLayout = next;
         viewport.setDockOffset(next.videoOffset);
         tools.setOrientation(next.vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -581,9 +636,11 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private int safeTop() {
-        // API 28 does not expose the vendor gesture insets. Keep the observed top strip
-        // until a foreground X08A probe establishes a smaller bound.
-        return Math.max(prefs.getInt("qualifiedTopInsetPx", dp(40)), systemTop);
+        // Layout-stable can retain a status-bar inset after Android hides the bar.
+        // Gesture exclusions at the sides and bottom are handled independently.
+        boolean fullscreen = !composer &&
+            (root.getWindowSystemUiVisibility() & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0;
+        return CastDockLayout.topInset(fullscreen,systemTop,cutoutTop);
     }
 
     private void position(View view, int x, int y) {

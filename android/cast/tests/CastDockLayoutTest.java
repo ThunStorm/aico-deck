@@ -16,6 +16,15 @@ public final class CastDockLayoutTest {
                 }
             }
         }
+        int top = CastDockLayout.topInset(true,40,0);
+        require(top==0 && CastDockLayout.topInset(false,40,0)==40 &&
+            CastDockLayout.topInset(true,40,20)==20,"hide status bar only, preserve cutout");
+        CastDockLayout fitted = CastDockLayout.fit(1280,800,1280,720,top,23,30,4,54,48,9,0,false);
+        require(fitted.inBlack && fitted.x==397 && fitted.y==4 && fitted.videoOffset==16,"16:9 top center");
+        require(fitted.relocate(650,400,1280,800,top,23,30,4,54,48,9)==fitted,"black bar remains anchored");
+        CastDockLayout floating = CastDockLayout.fit(1280,800,1280,800,top,23,30,4,54,48,9,0,false);
+        CastDockLayout moved = floating.relocate(-10,999,1280,800,top,23,30,4,54,48,9);
+        require(!moved.inBlack && moved.x==34 && moved.y+48+4<=777 && moved.videoOffset==0,"floating dock clamps to safe area");
         CastViewport viewport = new CastViewport();
         viewport.layout(1280,800,1280,720);
         viewport.setDockOffset(16);
