@@ -7,6 +7,7 @@ final class CastViewport {
     private int areaWidth, areaHeight, offset;
     int width, height, mode = FIT;
     float left, top, scale = 1f;
+    private float imeShift;
 
     void layout(int areaWidth, int areaHeight, int width, int height) {
         if (this.areaWidth == areaWidth && this.areaHeight == areaHeight &&
@@ -44,6 +45,8 @@ final class CastViewport {
         float ratio = next / scale;
         scale = next;
         left = limit(toX - (fromX - left) * ratio, areaWidth, width * scale);
+        fromY += imeShift;
+        toY += imeShift;
         top = height * scale <= areaHeight
             ? Math.min(areaHeight-height*scale, (areaHeight-height*scale)/2 + fitOffset())
             : limit(toY - (fromY - top) * ratio, areaHeight, height * scale);
@@ -68,21 +71,20 @@ final class CastViewport {
         move(fromX, fromY, areaWidth/2f, areaHeight/2f, snapshot.zoom);
     }
 
-    void reveal(int[] geometry) {
-        if (geometry[2] == 0 || geometry[3] == 0 || !zoomed()) return;
-        float px = left+width*scale*(geometry[0]+geometry[2]/2f)/65535f;
-        float py = top+height*scale*(geometry[1]+geometry[3]/2f)/65535f;
-        if (px < areaWidth*.08f || px > areaWidth*.92f || py < areaHeight*.08f || py > areaHeight*.92f) {
-            move(px,py,areaWidth/2f,areaHeight/2f,1);
-        }
+    void avoidIme(int visibleHeight, float caretBottom, int margin) {
+        imeShift = Math.max(0, top + height * scale * clamp(caretBottom) - visibleHeight + margin);
     }
 
+    void clearIme() { imeShift = 0; }
+    float displayTop() { return top - imeShift; }
+
     boolean contains(float x, float y) {
-        return x >= left && x < left + width * scale && y >= top && y < top + height * scale;
+        float y0 = displayTop();
+        return x >= left && x < left + width * scale && y >= y0 && y < y0 + height * scale;
     }
 
     float x(float x) { return clamp((x - left) / Math.max(1, width * scale - 1)); }
-    float y(float y) { return clamp((y - top) / Math.max(1, height * scale - 1)); }
+    float y(float y) { return clamp((y - displayTop()) / Math.max(1, height * scale - 1)); }
 
     private float baseScale() {
         float x = (float) areaWidth / width, y = (float) areaHeight / height;

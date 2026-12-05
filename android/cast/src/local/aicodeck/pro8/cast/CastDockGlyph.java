@@ -50,8 +50,12 @@ final class CastDockGlyph extends Drawable {
                 line(canvas,18,8,22,8,22,21,9,21,9,18);
                 break;
             case "sound":
+            case "sound-off":
                 line(canvas,3,9,7,9,12,5,12,19,7,15,3,15,3,9);
-                canvas.drawArc(10,7,20,17,-54,108,false,paint);
+                if ("sound-off".equals(key)) {
+                    line(canvas, 16, 9, 22, 15);
+                    line(canvas, 22, 9, 16, 15);
+                } else canvas.drawArc(10,7,20,17,-54,108,false,paint);
                 break;
             case "watch":
                 canvas.drawOval(3,7,21,17,paint);

@@ -35,6 +35,13 @@ public final class CastDockLayoutTest {
         viewport.layout(1280,800,1280,720);
         viewport.restore(saved);
         require(Math.abs(viewport.scale-1.5f)<.001f&&Math.abs(viewport.x(640)-saved.x)<.002f,"IME snapshot");
+        viewport.setMode(CastViewport.FIT);
+        viewport.avoidIme(315,.82f,22);
+        require(viewport.scale==1f && Math.abs(viewport.displayTop()+720*.82f-293)<.01f,"IME preserves scale and raises caret");
+        float caretY=viewport.displayTop()+720*.82f;
+        require(Math.abs(viewport.y(caretY)-.82f)<.002f,"shifted hit mapping");
+        viewport.clearIme();
+        require(viewport.displayTop()==56,"IME dismissal restores position");
         CastFourFinger four = new CastFourFinger();
         four.begin(new float[]{0,0,0,0},new float[]{0,0,0,0});
         require(four.move(new float[]{100,100,100,25},new float[]{0,0,0,0},80)==0,"individual contact required");

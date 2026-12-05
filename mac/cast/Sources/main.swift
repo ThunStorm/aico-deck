@@ -40,6 +40,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private var movedWindow: MacCastActions.MovedWindow?
     private var windowAttempt: (previous: CastSource?, previousWindow: MacCastActions.MovedWindow?)?
     private var virtualDisplay: NSObject?
+    private var headlessDisplay: NSObject?
+    private var headlessID: CGDirectDisplayID?
     private var virtualID: CGDirectDisplayID?
     private var qaMode: String?
     private var testTimer: Timer?
@@ -60,9 +62,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
             icon.isTemplate = true
             icon.size = NSSize(width: 18, height: 18)
             bar.button?.image = icon
-            bar.button?.toolTip = "Aico Deck 投屏"
-            bar.button?.setAccessibilityLabel("Aico Deck 投屏")
-        } else { bar.button?.title = "Aico Deck 投屏" }
+            bar.button?.toolTip = "Aico Cast"
+            bar.button?.setAccessibilityLabel("Aico Cast")
+        } else { bar.button?.title = "Aico Cast" }
         bar.menu = menu
         menu.autoenablesItems = false
         let dnc = DistributedNotificationCenter.default()
@@ -148,7 +150,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         add("保存当前窗口布局", #selector(saveWorkspace))
         add("恢复已保存窗口布局", #selector(restoreWorkspace))
         add("导出本地诊断…", #selector(exportDiagnostics))
-        add("退出 Aico Deck 投屏", #selector(quit))
+        add("退出 Aico Cast", #selector(quit))
     }
 
     @discardableResult
@@ -237,6 +239,17 @@ final class CastApp: NSObject, NSApplicationDelegate {
     @objc private func displayChanged() {
         guard host != nil, !working, qaMode == nil else { return }
         guard case .screen(let screen) = current else { return }
+        if screen.displayID == headlessID, onlineDisplayIDs()?.contains(where: { $0 != headlessID }) == true {
+            Task {
+                let displays = (try? await self.shareable().displays) ?? []
+                guard self.current?.displayID == screen.displayID,
+                      let desktop = self.activeMirror(in:displays), desktop.displayID != self.headlessID else { return }
+                self.install(.screen(desktop), reason: "已接入桌面")
+                self.headlessID = nil
+                self.headlessDisplay = nil
+            }
+            return
+        }
         let id = screen.displayID
         guard CGDisplayIsActive(id) != 0 else {
             returnToMirror(reason: "显示器已断开，正在恢复镜像…", resumed: "显示器已断开，已恢复镜像")
@@ -255,7 +268,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
 
     private func canCapture() -> Bool {
         if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() { return true }
-        alert("请授权屏幕录制", "在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Aico Deck Cast，再重新打开应用。")
+        alert("请授权屏幕录制", "在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Aico Cast，再重新打开应用。")
         return false
     }
 
@@ -270,10 +283,11 @@ final class CastApp: NSObject, NSApplicationDelegate {
     @objc private func startAutomatic() {
         guard canCapture() else { return }
         runChoice {
-            let content = try await self.shareable()
-            guard let source = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
-                    ?? content.displays.first else { throw CastError("没有可用的 Mac 显示器") }
-            self.startOrSwitch(.screen(source))
+            let displays = (try? await self.shareable().displays) ?? []
+            try Task.checkCancellation()
+            if let source = self.activeMirror(in: displays) { self.startOrSwitch(.screen(source)) }
+            else if self.host == nil { self.begin(nil, autoMirror: true) }
+            else { self.returnToMirror(reason: "等待可用的 Mac 桌面…", resumed: "已恢复镜像") }
         }
     }
 
@@ -672,6 +686,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
     private func install(_ source: CastSource?, reason: String = "正在切换 Mac 投屏来源…") {
         sourceWatch?.cancel()
         windowFallback?.cancel()
+        windowFallback = nil
         current = source
         if let displayID = source?.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
         if qaMode != nil {
@@ -696,7 +711,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         begin(nil)
     }
 
-    private func begin(_ source: CastSource?) {
+    private func begin(_ source: CastSource?, autoMirror: Bool = false) {
         guard let adb = ADB.locate() else {
             stop("找不到 adb")
             if qaMode != nil { testFailure(CastError("找不到 adb")) }
@@ -752,6 +767,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
                             else if self.working, self.virtualID != nil { return }
                             else if let display = self.current?.displayID, CGDisplayIsActive(display) == 0 {
                                 self.returnToMirror(reason: "显示器已变化…", resumed: "显示器已恢复")
+                            } else if self.current?.displayID != nil && self.qaMode == nil && CGPreflightScreenCaptureAccess() {
+                                self.returnToMirror(reason: "正在恢复桌面采集…", resumed: "已恢复镜像")
                             } else { self.stop(error.localizedDescription) }
                         }
                     }, peerChanged: { [weak self] generation, activeSource, mode in
@@ -773,7 +790,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                         DispatchQueue.main.async {
                             self?.receiverAction(action, id: id, generation: generation, sequence: sequence)
                         }
-                    }, autoLaunch: source != nil,
+                    }, autoLaunch: source != nil || autoMirror,
                     deckRequested: { [weak self] data, generation, sequence in
                         DispatchQueue.main.async {
                             guard let self, self.operationID == id, let host = self.host else { return }
@@ -791,7 +808,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 self.host = host
                 try host.start()
                 working = false
-                message = source == nil ? "在 Pro 8 打开 Mac 应用直达" : "Aico Deck 投屏已就绪，等待 Pro 8"
+                if autoMirror { returnToMirror(reason: "等待可用的 Mac 桌面…", resumed: "已恢复镜像") }
+                else { message = source == nil ? "在 Pro 8 打开 Mac 应用直达" : "Aico Cast已就绪，等待 Pro 8" }
                 rebuild()
                 if qaMode != nil {
                     print("TEST_READY")
@@ -836,6 +854,11 @@ final class CastApp: NSObject, NSApplicationDelegate {
             }
             rebuild()
         }
+        if generation == nil, let headlessID, current?.displayID == headlessID, host?.hasUSBDevice == false {
+            self.headlessID = nil
+            headlessDisplay = nil
+            returnToMirror(reason: "等待 Pro 8 或可用桌面…", resumed: "已恢复镜像")
+        }
         if generation == nil, virtualID != nil {
             extensionTimeout = Task {
                 try? await Task.sleep(for: .seconds(8))
@@ -866,7 +889,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 guard stream === capture, !Task.isCancelled else { return }
                 if failWindowAttempt("窗口采集失败，已恢复原来源") { return }
                 if source.isWindow { returnToMirror() }
-                else { stop(error.localizedDescription) }
+                else if qaMode == nil && CGPreflightScreenCaptureAccess() {
+                    returnToMirror(reason: "正在恢复桌面采集…", resumed: "已恢复镜像")
+                } else { stop(error.localizedDescription) }
             }
         }
         if case .window(let window) = source {
@@ -958,23 +983,50 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func onlineDisplayIDs() -> [CGDirectDisplayID]? {
+        var ids = [CGDirectDisplayID](repeating:0,count:32)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return nil }
+        return Array(ids.prefix(Int(count)))
+    }
+
+    private func activeMirror(in displays: [SCDisplay]) -> SCDisplay? {
+        let active = displays.filter { $0.displayID != virtualID && CGDisplayIsActive($0.displayID) != 0 }
+        let desktop = active.filter { $0.displayID != headlessID }
+        return desktop.first { $0.displayID == lastMirrorDisplayID } ??
+            desktop.first { $0.displayID == CGMainDisplayID() } ?? desktop.first ?? active.first
+    }
+
     private func returnToMirror(reason: String = "窗口不可用，正在返回整屏…",
                                 resumed: String = "窗口不可用，已返回整屏") {
-        let id = operationID
+        guard windowFallback == nil, let currentHost = host else { return }
         install(nil, reason: reason)
         windowFallback = Task {
-            for _ in 0..<6 {
-                let displays = (try? await shareable().displays) ?? []
-                guard !Task.isCancelled, operationID == id, current == nil else { return }
-                let available = displays.filter { $0.displayID != virtualID && CGDisplayIsActive($0.displayID) != 0 }
-                if let display = available.first(where: { $0.displayID == lastMirrorDisplayID })
-                    ?? available.first(where: { $0.displayID == CGMainDisplayID() }) ?? available.first {
-                    install(.screen(display), reason: resumed)
+            var rounds = 0
+            while !Task.isCancelled && self.host === currentHost && current == nil {
+                try? await Task.sleep(for: rounds < 8 ? .milliseconds(350) : .seconds(2))
+                guard !Task.isCancelled && self.host === currentHost && current == nil else { return }
+                guard CGPreflightScreenCaptureAccess() else {
+                    self.stop("屏幕录制权限已撤销，请重新授权")
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(250))
+                let displays = (try? await shareable().displays) ?? []
+                guard !Task.isCancelled && self.host === currentHost else { return }
+                if let display = activeMirror(in:displays) {
+                    windowFallback = nil
+                    install(.screen(display), reason: resumed)
+                    if display.displayID != headlessID { headlessID = nil; headlessDisplay = nil }
+                    return
+                }
+                rounds += 1
+                if rounds >= 8 && headlessDisplay == nil && currentHost.hasUSBDevice && onlineDisplayIDs()?.isEmpty == true {
+                    var id: CGDirectDisplayID = 0
+                    if let display = AicoCreateVirtualDisplay("Aico Cast · Pro 8", &id) {
+                        headlessDisplay = display
+                        headlessID = id
+                    }
+                }
             }
-            if !Task.isCancelled { install(nil, reason: "暂无可用显示器") }
         }
     }
 
@@ -1060,6 +1112,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         localOutput.restore()
         desktopActions.clear()
         releaseExtension()
+        headlessID = nil
+        headlessDisplay = nil
         current = nil
         choices = [:]
         choicesGeneration = nil

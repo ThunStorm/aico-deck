@@ -7,7 +7,7 @@ out=${VIBE_CAST_BUILD_DIR:-$PWD/build}
 mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app="$work/Aico Deck Cast.app"
+app="$work/Aico Cast.app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
 mkdir -p "$app/Contents/Resources"
@@ -24,7 +24,7 @@ xcrun swiftc $qa_flag -swift-version 5 -O -target "$arch-apple-macos14.0" \
     -o "$app/Contents/MacOS/AicoCast"
 codesign --force --sign "${VIBE_MAC_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
-ditto "$app" "$out/Aico Deck Cast.app"
+ditto "$app" "$out/Aico Cast.app"
 rm -f "$out/aico-cast-mac.zip"
-ditto -c -k --keepParent "$out/Aico Deck Cast.app" "$out/aico-cast-mac.zip"
+ditto -c -k --keepParent "$out/Aico Cast.app" "$out/aico-cast-mac.zip"
 ls -l "$out/aico-cast-mac.zip"

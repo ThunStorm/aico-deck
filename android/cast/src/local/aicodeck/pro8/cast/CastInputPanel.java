@@ -30,7 +30,7 @@ final class CastInputPanel extends LinearLayout {
     private final Button[] modifierKeys = new Button[4];
     private LinearLayout keyboard, composer;
     private CastEditor editor;
-    private Button send, reviewButton;
+    private Button send, composerClose, reviewButton;
     private TextView focusStatus;
     private LinearLayout shortcutRow;
     private boolean live;
@@ -121,7 +121,7 @@ final class CastInputPanel extends LinearLayout {
                 String value = editor.getText().toString();
                 if (actions.text(value)) pendingText = value;
             });
-            button(composer, "关闭", actions::close);
+            composerClose = button(composer, "关闭", actions::close);
             shortcutRow = row(this);
             focusStatus = new TextView(activity);
             focusStatus.setTextSize(14);
@@ -138,12 +138,18 @@ final class CastInputPanel extends LinearLayout {
             key(shortcutRow,"→",124);
             key(shortcutRow,"Tab",48);
             key(shortcutRow,"Enter",36);
+            button(shortcutRow,"关闭",actions::close);
 
         }
         editor.live(live);
         send.setVisibility(live ? GONE : VISIBLE);
         shortcutRow.setVisibility(live ? VISIBLE : GONE);
-        editor.setHint(live ? "输入法候选保留在本机" : "输入文字后发送到 Mac");
+        composerClose.setVisibility(live ? GONE : VISIBLE);
+        // Keep the local InputConnection alive for Sogou without rendering a second text field.
+        editor.setLayoutParams(live ? new LayoutParams(1, 1) : new LayoutParams(0, -2, 5));
+        editor.setAlpha(live ? 0f : 1f);
+        editor.setImportantForAccessibility(live ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        editor.setHint(live ? "" : "输入文字后发送到 Mac");
         composer.setVisibility(VISIBLE);
         waitingForIme = true;
         showPendingIme();
@@ -179,6 +185,7 @@ final class CastInputPanel extends LinearLayout {
         pendingText = null;
         clearModifiers();
         if (keyboard != null) keyboard.setVisibility(GONE);
+        if (shortcutRow != null) shortcutRow.setVisibility(GONE);
         if (composer != null) {
             ime().hideSoftInputFromWindow(editor.getWindowToken(), 0);
             editor.getText().clear();

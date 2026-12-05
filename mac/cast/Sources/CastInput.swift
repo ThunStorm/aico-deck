@@ -238,8 +238,21 @@ final class CastInput {
     }
 
     func focusGeometry(_ focus: Focus) -> [UInt16] {
-        guard let bounds = bounds(), !bounds.isEmpty, let frame = frame(of: focus.element) else { return [0,0,0,0] }
-        let clipped = bounds.intersection(frame)
+        guard let bounds = bounds(), !bounds.isEmpty,
+              let selected = attribute(focus.element, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(selected) == AXValueGetTypeID() else { return [0,0,0,0] }
+        var range = CFRange()
+        guard AXValueGetValue(selected as! AXValue, .cfRange, &range), range.location >= 0 else { return [0,0,0,0] }
+        range.length = 0
+        guard let value = AXValueCreate(.cfRange,&range) else { return [0,0,0,0] }
+        var raw: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(focus.element,
+                kAXBoundsForRangeParameterizedAttribute as CFString,value,&raw) == .success,
+              let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return [0,0,0,0] }
+        var caret = CGRect.zero
+        guard AXValueGetValue(raw as! AXValue,.cgRect,&caret), caret.height > 0 else { return [0,0,0,0] }
+        caret.size.width = max(1,caret.width)
+        let clipped = bounds.intersection(caret)
         guard !clipped.isEmpty else { return [0,0,0,0] }
         let normalized = [(clipped.minX-bounds.minX)/bounds.width, (clipped.minY-bounds.minY)/bounds.height,
                           clipped.width/bounds.width, clipped.height/bounds.height]

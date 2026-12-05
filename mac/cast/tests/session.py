@@ -68,6 +68,10 @@ func verifyEditLedger() {
     precondition(statuses.last == 3 && target.writes.count == 1)
 }
 verifyEditLedger()
+let ordinary = VideoMode(size: CGSize(width:3440,height:1935),quality:.text)
+let sharp = VideoMode(size: CGSize(width:3440,height:1935),quality:.text,sharpMirror:true)
+precondition(ordinary.width == 1280 && ordinary.height == 720)
+precondition(sharp.width == 1920 && sharp.height == 1080 && sharp.fps == 20)
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])
 let diagnostics = CastDiagnostics()
@@ -449,7 +453,7 @@ def run(root):
             assert wait_frame(peer, epoch, 23) == struct.pack(">QQB", generation, 1, 1)
 
         # Focus capability is media-only; missing the underlying virtual input suppresses its echo.
-        for offered, expected in [(0x027f, 0x027f), (0x025f, 0x005f)]:
+        for offered, expected in [(0x067f, 0x067f), (0x025f, 0x005f)]:
             time.sleep(1.22)
             token = reopen()
             with connect() as peer:

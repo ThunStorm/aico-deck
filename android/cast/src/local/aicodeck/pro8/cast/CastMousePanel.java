@@ -16,7 +16,7 @@ final class CastMousePanel extends View {
         void relocate(float x, float y);
     }
 
-    private static final int LEFT=1, RIGHT=2, WHEEL=3, MOVE_FLOAT=4;
+    private static final int LEFT=1, RIGHT=2, WHEEL=3, MOVE_FLOAT=4, POINTER=5;
     private final Actions actions;
     private final int slop;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,7 +32,7 @@ final class CastMousePanel extends View {
         super(context);
         this.actions = actions;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
-        setContentDescription("虚拟鼠标，左键拖拽，滚轮四向滚动，下半部分移动浮窗");
+        setContentDescription("虚拟鼠标，左键拖拽，滚轮四向滚动，中央把手移动浮窗，下半部分移动指针");
         setFocusable(true);
     }
 
@@ -68,7 +68,7 @@ final class CastMousePanel extends View {
             paint.setColor(0xe630777f);
             if (zone == LEFT) c.drawRect(0, 0, w/2, split, paint);
             else if (zone == RIGHT) c.drawRect(w/2, 0, w, split, paint);
-            else if (zone == MOVE_FLOAT) c.drawRect(0, split, w, h, paint);
+            else if (zone == POINTER) c.drawRect(0, split, w, h, paint);
         }
         paint.setStrokeWidth(1f);
         paint.setColor(0xad9dc2cb);
@@ -76,23 +76,16 @@ final class CastMousePanel extends View {
         c.drawLine(w/2, 0, w/2, split, paint);
         paint.setColor(zone == WHEEL && pointer >= 0 ? 0xf4407b86 : 0xe629515f);
         c.drawRoundRect(w*.35f, h*.05f, w*.65f, h*.39f, w*.06f, w*.06f, paint);
-        label(c, "左", w*.24f, h*.31f, w*.10f);
-        label(c, "右", w*.76f, h*.31f, w*.10f);
-        label(c, "↕↔", w*.50f, h*.25f, w*.11f);
-        label(c, "═", w*.50f, h*.53f, w*.11f);
-        label(c, "移浮窗", w*.50f, h*.79f, w*.085f);
+        paint.setColor(zone == MOVE_FLOAT && pointer >= 0 ? 0xf4407b86 : 0xe629515f);
+        c.drawRoundRect(w*.35f, h*.42f, w*.65f, h*.70f, w*.06f, w*.06f, paint);
+        paint.setColor(0xad9dc2cb);
+        c.drawLine(w*.44f, h*.54f, w*.56f, h*.54f, paint);
+        c.drawLine(w*.44f, h*.59f, w*.56f, h*.59f, paint);
         c.restoreToCount(save);
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(0xe498bac6);
         c.drawPath(outline, paint);
         paint.setStyle(Paint.Style.FILL);
-    }
-
-    private void label(Canvas canvas, String text, float x, float y, float size) {
-        paint.setColor(0xffeff7fa);
-        paint.setTextSize(size);
-        paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(text, x, y, paint);
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -101,8 +94,10 @@ final class CastMousePanel extends View {
                 cancel();
                 pointer = event.getPointerId(0);
                 float px = event.getX()/getWidth(), py = event.getY()/getHeight();
-                if (px >= .35f && px < .65f && py < .39f) zone = WHEEL;
-                else if (py >= .55f || (px >= .35f && px < .65f && py >= .39f)) zone = MOVE_FLOAT;
+                boolean center = px >= .35f && px < .65f;
+                if (center && py < .40f) zone = WHEEL;
+                else if (center && py < .70f) zone = MOVE_FLOAT;
+                else if (py >= .55f) zone = POINTER;
                 else zone = px < .5f ? LEFT : RIGHT;
                 originX = x = event.getRawX(); originY = y = event.getRawY();
                 floatX = getX(); floatY = getY();
@@ -123,12 +118,12 @@ final class CastMousePanel extends View {
                     holding = true;
                     actions.relative(TouchControls.REL_DOWN, 0, 0);
                 }
-                if (zone == LEFT || zone == WHEEL) {
-                    float factor = zone == LEFT ? pointerSpeed : scrollSpeed * scrollDirection;
+                if (zone == LEFT || zone == WHEEL || zone == POINTER) {
+                    float factor = zone == WHEEL ? scrollSpeed * scrollDirection : pointerSpeed;
                     pendingX += (nowX-x)*factor;
                     pendingY += (nowY-y)*factor;
                     int dx = (int) pendingX, dy = (int) pendingY;
-                    if (dx != 0 || dy != 0) actions.relative(zone == LEFT ? TouchControls.REL_MOVE : TouchControls.REL_SCROLL, dx, dy);
+                    if (dx != 0 || dy != 0) actions.relative(zone == WHEEL ? TouchControls.REL_SCROLL : TouchControls.REL_MOVE, dx, dy);
                     pendingX -= dx;
                     pendingY -= dy;
                 }

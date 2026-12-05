@@ -109,16 +109,16 @@ struct VideoMode {
         self.init(size: size, quality: low ? .low : .standard)
     }
 
-    init(size: CGSize, quality: CastQuality) {
+    init(size: CGSize, quality: CastQuality, sharpMirror: Bool = false) {
         self.quality = quality
         let low = quality == .low
-        let scale = min((low ? 960.0 : 1280.0) / max(1, size.width),
-                        (low ? 600.0 : 800.0) / max(1, size.height))
+        let scale = sharpMirror ? min(1, 1920.0/max(1,size.width), 1080.0/max(1,size.height))
+            : min((low ? 960.0 : 1280.0) / max(1,size.width), (low ? 600.0 : 800.0) / max(1,size.height))
         // Even dimensions are sufficient for 4:2:0. The decoder crops coded padding.
         width = max(16, Int(size.width * scale + 0.00001) / 2 * 2)
         height = max(16, Int(size.height * scale + 0.00001) / 2 * 2)
         fps = low || quality == .text ? 20 : 30
-        bitrate = low ? 3_000_000 : quality == .text ? 9_000_000 : 6_000_000
+        bitrate = low ? 3_000_000 : quality == .text ? (sharpMirror ? 12_000_000 : 9_000_000) : 6_000_000
     }
 
     #if CAST_QA

@@ -76,6 +76,7 @@ final class CastConnection {
     private volatile long epoch, generation;
     private long sequence;
     private volatile boolean focusInput;
+    private boolean sharpMirror;
     private volatile boolean receiverControls, virtualInput, receiverFeatures, productivity;
     private volatile int[] hostSample, receiverSample;
     private volatile boolean sound;
@@ -286,12 +287,27 @@ final class CastConnection {
 
     private static final class Incompatible extends IOException {}
 
+    private static boolean supportsSharpMirror() {
+        android.media.MediaCodecInfo[] codecs = new android.media.MediaCodecList(
+            android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        for (android.media.MediaCodecInfo codec : codecs) {
+            if (codec.isEncoder()) continue;
+            String name = codec.getName().toLowerCase(java.util.Locale.ROOT);
+            if (name.startsWith("omx.google.") || name.startsWith("c2.android.")) continue;
+            for (String type : codec.getSupportedTypes()) {
+                if ("video/avc".equalsIgnoreCase(type) && codec.getCapabilitiesForType(type)
+                    .getVideoCapabilities().areSizeAndRateSupported(1920,1080,20)) return true;
+            }
+        }
+        return false;
+    }
+
     private void receive(Socket next) throws IOException {
         DataInputStream in = new DataInputStream(new BufferedInputStream(next.getInputStream(), 64 * 1024));
         DataOutputStream out = new DataOutputStream(next.getOutputStream());
         boolean deck = listener instanceof DeckListener;
         int kind = deck ? 1 : handoff == null ? 0 : 2;
-        int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES | (deck ? 0 : FOCUS_INPUT);
+        int base = CAPABILITIES | RECEIVER_CONTROLS | VIRTUAL_INPUT | RECEIVER_FEATURES | (deck ? 0 : FOCUS_INPUT | (supportsSharpMirror() ? 0x0400 : 0));
         int offered = kind == 0 ? base : base | DECK | (deck ? PRODUCTIVITY : 0);
         ByteBuffer hello = ByteBuffer.allocate(kind == 0 ? 40 : kind == 1 ? 41 : 73)
             .put(("VC2:" + token).getBytes(StandardCharsets.US_ASCII))
@@ -320,6 +336,7 @@ final class CastConnection {
         virtualInput = (capabilities & VIRTUAL_INPUT) != 0;
         focusInput = (capabilities & FOCUS_INPUT) != 0 && virtualInput;
         receiverFeatures = (capabilities & RECEIVER_FEATURES) != 0;
+        sharpMirror = (capabilities & 0x0400) != 0 && receiverFeatures;
         productivity = (capabilities & PRODUCTIVITY) != 0;
         epoch = in.readLong();
         generation = in.readLong();
@@ -526,7 +543,7 @@ final class CastConnection {
             height = config.getShort() & 65535;
             flags = config.get() & 255;
             int spsBytes = config.getShort() & 65535;
-            if ((flags & ~((receiverControls ? 15 : 3) | (receiverFeatures ? 48 : 0))) != 0 || width < 16 || width > 1280 || height < 16 || height > 800 ||
+            if ((flags & ~((receiverControls ? 15 : 3) | (receiverFeatures ? 48 : 0))) != 0 || width < 16 || width > (sharpMirror ? 1920 : 1280) || height < 16 || height > (sharpMirror ? 1080 : 800) ||
                 spsBytes <= 0 || spsBytes >= config.remaining()) throw new IOException("invalid AVC config");
             byte[] sps = new byte[spsBytes], pps = new byte[config.remaining() - spsBytes];
             config.get(sps).get(pps);

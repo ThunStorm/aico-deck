@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 import Foundation
 import Network
 import ScreenCaptureKit
@@ -92,11 +93,14 @@ final class CastHost: @unchecked Sendable {
     private static let deckCapability: UInt16 = 0x0080
     private static let productivity: UInt16 = 0x0100
     private static let focusedEdit: UInt16 = 0x0200
+    private static let sharpMirror: UInt16 = 0x0400
     private static let textLimit = 64 * 1024
     private let queue = DispatchQueue(label: "vibe.cast.tcp")
     private let usbQueue = DispatchQueue(label: "vibe.cast.adb")
     private let adb: ADB
     private var selectedSerial: String?
+    private let persistentUSB = Bundle.main.bundleIdentifier == "local.aicodeck.mac.cast"
+    private let usbOwnerKey = "cast.reverse-owner.v1"
     private var source: CastSource?
     private var mode: VideoMode
     private var token = ""
@@ -241,13 +245,21 @@ final class CastHost: @unchecked Sendable {
             }
             if let ownedDevice, ownedDevice != device { detachUSB() }
             selectedSerial = device.serial
-            let existing = try adb.mappedTarget(device)
-            if existing != nil && (existing != target || ownedDevice?.serial != device.serial) {
-                report("Pro 8 的投屏端口正被其他会话使用")
-                return
+            var existing = try adb.mappedTarget(device)
+            if let mapped = existing, mapped != target || ownedDevice?.serial != device.serial {
+                guard persistentUSB, recordedUSB(device, mapped), refusedLoopback(mapped),
+                      try adb.mappedTarget(device) == mapped else {
+                    report("Pro 8 的投屏端口正被其他会话使用")
+                    return
+                }
+                _ = try adb.reverse(device, ["--remove", devicePort])
+                existing = nil
             }
             if existing == nil {
                 _ = try adb.reverse(device, ["--no-rebind", devicePort, target])
+            }
+            if persistentUSB && existing == nil {
+                UserDefaults.standard.set(["serial":device.serial, "target":target], forKey:usbOwnerKey)
             }
             ownedDevice = device
             guard autoLaunch, launchedDevice != device, ProcessInfo.processInfo.systemUptime >= nextLaunch,
@@ -257,7 +269,7 @@ final class CastHost: @unchecked Sendable {
                 "local.aicodeck.pro8.cast/.UsbStart", "--es", "token", token])
             guard !result.localizedCaseInsensitiveContains("error"),
                   !result.localizedCaseInsensitiveContains("exception") else {
-                report("Pro 8 需安装配套版本的 Aico Deck 投屏")
+                report("Pro 8 需安装配套版本的 Aico Cast")
                 return
             }
             launchedDevice = device
@@ -267,6 +279,31 @@ final class CastHost: @unchecked Sendable {
             report("ADB · " + error.localizedDescription)
         }
     }
+
+    private func recordedUSB(_ device: ADBDevice, _ target: String) -> Bool {
+        guard let owner = UserDefaults.standard.dictionary(forKey: usbOwnerKey) as? [String:String] else { return false }
+        return owner["serial"] == device.serial && owner["target"] == target
+    }
+
+    private func refusedLoopback(_ target: String) -> Bool {
+        guard target.hasPrefix("tcp:"), let port = UInt16(target.dropFirst(4)), port > 0 else { return false }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { _ = close(fd) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == -1 && errno == ECONNREFUSED
+    }
+
+    var hasUSBDevice: Bool { usbQueue.sync { ownedDevice != nil } }
 
     private func detachUSB() {
         ownedDevice = nil
@@ -280,7 +317,8 @@ final class CastHost: @unchecked Sendable {
 
     private func issueToken(automatic: Bool = false) -> String? {
         queue.sync {
-            guard listener != nil, client == nil, !permissionsLost, !(automatic && deckWasLast) else { return nil }
+            guard listener != nil, client == nil, !permissionsLost,
+                  !automatic || (!deckWasLast && source != nil) else { return nil }
             token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             tokenDeadline = ProcessInfo.processInfo.systemUptime + 12
             return token
@@ -326,7 +364,10 @@ final class CastHost: @unchecked Sendable {
             usbTimer = nil
             if let device = ownedDevice, let port = muxPort,
                (try? adb.mappedTarget(device)) == port {
-                _ = try? adb.reverse(device, ["--remove", devicePort])
+                if (try? adb.reverse(device, ["--remove", devicePort])) != nil,
+                   persistentUSB, recordedUSB(device,port) {
+                    UserDefaults.standard.removeObject(forKey: usbOwnerKey)
+                }
             }
             ownedDevice = nil
             launchedDevice = nil
@@ -415,6 +456,9 @@ final class CastHost: @unchecked Sendable {
                     if kind != 1, self.negotiated & Self.virtualInput != 0 {
                         self.negotiated |= UInt16(capabilities) & Self.focusedEdit
                     }
+                    if kind != 1, self.negotiated & Self.receiverFeatures != 0 {
+                        self.negotiated |= UInt16(capabilities) & Self.sharpMirror
+                    }
                     self.activate(candidate, promoted: kind == 2)
                 } else if type == 6, readWord(body, 0) == self.epoch {
                     self.lastPong = ProcessInfo.processInfo.systemUptime
@@ -472,6 +516,11 @@ final class CastHost: @unchecked Sendable {
     private var effectiveMode: VideoMode {
         if negotiated & Self.receiverFeatures == 0, mode.quality == .text || mode.quality == .automatic {
             return VideoMode(size: source?.size ?? .zero, quality: .standard)
+        }
+        if negotiated & Self.sharpMirror != 0, mode.quality == .text, case .screen(let screen) = source,
+           let pixels = CGDisplayCopyDisplayMode(screen.displayID) {
+            let size = CGSize(width: pixels.pixelWidth, height: pixels.pixelHeight)
+            return VideoMode(size: size, quality: .text, sharpMirror: true)
         }
         return mode
     }

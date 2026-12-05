@@ -81,7 +81,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView video;
     private LinearLayout panel;
     private TextView status;
-    private Button retry, launchTools, adjustDone;
+    private Button retry, launchTools;
     private LinearLayout tools;
     private SharedPreferences prefs;
     private final CastViewport viewport = new CastViewport();
@@ -92,14 +92,13 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         blockToolTapsUntil = SystemClock.uptimeMillis() + 350;
         setToolsOpen(false);
     };
-    private boolean toolsOpen, sound, adjusting, choosingSource;
+    private boolean toolsOpen, sound, choosingSource;
     private static final String[] QUALITY = {"标准", "省资源", "文字优先", "自动"};
     private static final int[] QUALITY_COMMAND = {4, 3, 7, 8};
     private boolean supported, macControl, receiverWatch, congested, reduced;
     private int qualityMode, volume;
     private long actionRequest;
-    private int toolOpacity, adjustPointers;
-    private float adjustX, adjustY, adjustDistance;
+    private int toolOpacity;
     private TextView watchOnly;
     private CastConnection session;
     private TouchControls touch;
@@ -120,7 +119,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private CastConnection clickConnection;
     private CastViewport.Snapshot imeViewport, restoreViewport;
     private long imeGeneration;
-    private int imeFullHeight;
+    private int imeFullHeight, imeCanvasHeight;
+    private float imeCaret = .5f, lastEditY = .5f;
     private boolean imeSeen;
     private final CastEditQueue edits = new CastEditQueue((label, review) -> {
         if (inputPanel != null) inputPanel.focusStatus(label, review);
@@ -193,7 +193,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         panel.setClickable(true);
         root.addView(panel, new FrameLayout.LayoutParams(-1, -1));
         TextView title = new TextView(this);
-        title.setText("Aico Deck 有线投屏");
+        title.setText("Aico Cast 有线投屏");
         title.setTextSize(30);
         panel.addView(title);
         status = new TextView(this);
@@ -225,7 +225,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         root.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
             if (composer && imeViewport != null) {
                 if (root.getHeight() < imeFullHeight-dp(120)) imeSeen = true;
-                else if (imeSeen && root.getHeight() >= imeFullHeight-dp(32)) {
+                else if (imeSeen && root.getHeight() >= imeFullHeight-dp(112)) {
                     imeSeen = false;
                     root.post(() -> { if (composer) { hideInputPanel(); updateInput(); }});
                 }
@@ -249,6 +249,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         if (click && sent != 0) {
             lastClick = sent;
             lastClickAt = SystemClock.uptimeMillis();
+            if (action == TouchControls.TAP) lastEditY = y;
             clickGeneration = displayedGeneration;
             clickConnection = from;
             if (inputPanel != null && inputPanel.live()) edits.bind(from,displayedGeneration,sent);
@@ -340,7 +341,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         closeCenter();
         haveEverShown = mouseOpen = selectMode = switchingWindow = false;
         peakContacts = fourContactStarts = 0;
-        choosingSource = adjusting = toolsOpen = false;
+        choosingSource = toolsOpen = false;
         haveViewport = false;
         dismissMenu();
         touch.reset(false);
@@ -373,7 +374,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         hideInputPanel();
         clipboardEnabled = false;
         displayedGeneration = 0;
-        choosingSource = adjusting = false;
+        choosingSource = false;
         dismissMenu();
         updateTools();
         video.setContentDescription(null);
@@ -403,8 +404,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         int panelHeight = inputPanelVisible() ? inputPanel.getHeight() : 0;
         int available = root.getHeight() - panelHeight;
         if (available <= 0) return;
+        boolean retainScale = composer && inputPanel != null && inputPanel.live();
         if (videoAreaHeight != available) {
-            releaseInput();
+            if (retainScale) touch.reset(true);
+            else releaseInput();
             videoAreaHeight = available;
         }
         FrameLayout.LayoutParams area = (FrameLayout.LayoutParams) videoArea.getLayoutParams();
@@ -412,8 +415,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             area.bottomMargin = panelHeight;
             videoArea.setLayoutParams(area);
         }
-        viewport.layout(root.getWidth(), available, width, height);
+        viewport.layout(root.getWidth(), retainScale ? imeCanvasHeight : available, width, height);
+        if (!retainScale) viewport.clearIme();
         placeTools();
+        if (retainScale) viewport.avoidIme(available, imeCaret, dp(22));
         if (restoreViewport != null && !inputPanelVisible() && root.getHeight() >= imeFullHeight) {
             viewport.restore(restoreViewport);
             restoreViewport = null;
@@ -431,7 +436,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         video.setScaleX(viewport.scale);
         video.setScaleY(viewport.scale);
         video.setTranslationX(viewport.left);
-        video.setTranslationY(viewport.top);
+        video.setTranslationY(viewport.displayTop());
     }
 
     private void makeTools() {
@@ -465,15 +470,6 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         tool("更多", "more", this::openCenter);
         tool("收起", "hide", () -> setToolsOpen(false));
 
-        adjustDone = button("完成画面调整", () -> {
-            adjusting = false;
-            adjustPointers = 0;
-            updateTools();
-        });
-        FrameLayout.LayoutParams done = new FrameLayout.LayoutParams(dp(176), dp(48),
-            Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        done.topMargin = dp(44);
-        root.addView(adjustDone, done);
         loadShortcuts();
         placeTools();
         updateToolLabels();
@@ -587,10 +583,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         if (root == null) return;
         root.removeCallbacks(hideTools);
         if (!dockDragging && toolsOpen && dockLayout != null && !dockLayout.inBlack && displayedGeneration != 0 &&
-            sourcesDialog == null && !choosingSource && !inputPanelVisible() && !mouseOpen &&
+            sourcesDialog == null && !choosingSource && !inputPanelVisible() && !mouseOpen && center == null &&
             !touch.gesturing() && !tools.hasFocus() &&
             !getSystemService(AccessibilityManager.class).isTouchExplorationEnabled()) {
-            root.postDelayed(hideTools, 4000);
+            root.postDelayed(hideTools, 12000);
         }
     }
 
@@ -612,7 +608,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                 safeTop,safeBottom,dp(30),dp(4),dp(54),dp(48),keys);
         }
         dockLayout = next;
-        viewport.setDockOffset(next.videoOffset);
+        if (!composer || inputPanel == null || !inputPanel.live()) viewport.setDockOffset(next.videoOffset);
         tools.setOrientation(next.vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         position(tools, next.x, next.y);
         position(launchTools, next.x + (next.vertical ? 0 : keys*dp(54)-dp(48)), next.y);
@@ -654,15 +650,14 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void updateTools() {
         boolean showing = displayedGeneration != 0;
-        launchTools.setVisibility(showing && !toolsOpen && !adjusting ? View.VISIBLE : View.GONE);
-        tools.setVisibility(showing && toolsOpen && !adjusting ? View.VISIBLE : View.GONE);
-        adjustDone.setVisibility(showing && adjusting ? View.VISIBLE : View.GONE);
+        launchTools.setVisibility(showing && !toolsOpen ? View.VISIBLE : View.GONE);
+        tools.setVisibility(showing && toolsOpen ? View.VISIBLE : View.GONE);
         updateInput();
         scheduleHide();
     }
 
     private void updateInput() {
-        boolean enabled = displayedGeneration != 0 && macControl && !adjusting && sourcesDialog == null;
+        boolean enabled = displayedGeneration != 0 && macControl && sourcesDialog == null;
         boolean virtual = enabled && session != null && session.hasVirtualInput();
         touch.setEnabled(enabled);
         inputTool.setEnabled(virtual);
@@ -821,7 +816,7 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private boolean inputAvailable() {
-        return active && macControl && !adjusting && session != null && session.hasVirtualInput() &&
+        return active && macControl && session != null && session.hasVirtualInput() &&
             displayedGeneration != 0 && session.isCurrent(displayedGeneration);
     }
 
@@ -833,8 +828,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             imeViewport = viewport.snapshot();
             imeGeneration = displayedGeneration;
             imeFullHeight = root.getHeight();
+            imeCanvasHeight = imeFullHeight;
+            imeCaret = clickGeneration == displayedGeneration && clickConnection == session ? lastEditY : .5f;
             imeSeen = false;
-            viewport.setMode(CastViewport.FIT);
+            if (session == null || !session.hasFocusInput()) viewport.setMode(CastViewport.FIT);
         }
         setToolsOpen(false);
         if (inputPanel == null) {
@@ -1011,15 +1008,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
 
     private void chooseViewport() {
         menu(new AlertDialog.Builder(this).setTitle("视口")
-            .setItems(new String[] {"等比适应", "等比填充", "原始像素", "缩放和平移", "重置视口"},
+            .setItems(new String[] {"等比适应", "等比填充", "原始像素", "重置视口"},
                 (dialog, index) -> {
-                    if (index == 3) {
-                        adjusting = true;
-                        setToolsOpen(false);
-                    } else {
-                        viewport.setMode(index == 4 ? CastViewport.FIT : index);
-                        fitVideo();
-                    }
+                    viewport.setMode(index == 3 ? CastViewport.FIT : index);
+                    fitVideo();
                 }));
     }
 
@@ -1100,7 +1092,8 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
         key.setEnabled(!"应用不可用".equals(label));
         key.setText(prefs.getString("dockLabel." + slot, label));
         key.setContentDescription("快捷键 " + (slot + 1) + " · " + label);
-        setDockIcon(key,id.startsWith("app:")?"source":id);
+        setDockIcon(key,"sound".equals(id) && (!sound || volume==0) ? "sound-off" : id.startsWith("app:")?"source":id);
+        if ("sound".equals(id)) key.setContentDescription(sound && volume>0 ? "声音已开启，点按静音" : "声音已关闭，点按开启");
     }
 
     private void runShortcut(int slot) {
@@ -1301,9 +1294,15 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void toggleSound() {
-        sound = !sound;
+        sound = !sound || volume == 0;
+        if (sound && volume == 0) {
+            volume = Math.max(1, Math.min(100, prefs.getInt("lastAudibleVolume", 100)));
+            prefs.edit().putInt("volume",volume).apply();
+            if (session != null) session.setVolume(volume / 100f);
+        }
         prefs.edit().putBoolean("sound", sound).apply();
         if (session != null) session.setSound(sound);
+        for (int i=0;i<shortcuts.length;i++) if ("sound".equals(shortcuts[i])) updateShortcut(i);
     }
 
     private SeekBar volumeSlider(TextView level) {
@@ -1320,7 +1319,10 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
             @Override public void onStopTrackingTouch(SeekBar bar) {
-                prefs.edit().putInt("volume", volume).apply();
+                SharedPreferences.Editor settings = prefs.edit().putInt("volume", volume);
+                if (volume > 0) settings.putInt("lastAudibleVolume",volume);
+                settings.apply();
+                for (int i=0;i<shortcuts.length;i++) if ("sound".equals(shortcuts[i])) updateShortcut(i);
             }
         });
         return slider;
@@ -1429,14 +1431,9 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private boolean onCanvasTouch(View view, MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             releaseInput();
-            adjustPointers = 0;
             return true;
         }
         if (displayedGeneration == 0) return false;
-        if (adjusting) {
-            adjustViewport(event);
-            return true;
-        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 float x = event.getX(i), y = event.getY(i);
@@ -1499,30 +1496,6 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
     private static boolean inside(View view, float x, float y) {
         return view.getVisibility() == View.VISIBLE && x >= view.getX() && x < view.getX() + view.getWidth()
             && y >= view.getY() && y < view.getY() + view.getHeight();
-    }
-
-    private void adjustViewport(MotionEvent event) {
-        int action = event.getActionMasked(), count = event.getPointerCount();
-        if (count > 2 || (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE)) {
-            adjustPointers = 0;
-            return;
-        }
-        float x = event.getX(), y = event.getY(), distance = 0;
-        if (count == 2) {
-            float otherX = event.getX(1), otherY = event.getY(1);
-            distance = (float) Math.hypot(x - otherX, y - otherY);
-            x = (x + otherX) / 2;
-            y = (y + otherY) / 2;
-        }
-        if (action == MotionEvent.ACTION_MOVE && count == adjustPointers) {
-            float ratio = count == 2 && adjustDistance > 1 && distance > 1 ? distance / adjustDistance : 1f;
-            viewport.move(adjustX, adjustY, x, y, ratio);
-            fitVideo();
-        }
-        adjustPointers = count;
-        adjustX = x;
-        adjustY = y;
-        adjustDistance = distance;
     }
 
     private int dp(float value) {
@@ -1740,9 +1713,9 @@ public final class CastActivity extends Activity implements SurfaceHolder.Callba
                                               byte[] token, int ttl, int[] geometry) {
                 runOnUiThread(() -> {
                     if (session != from || displayedGeneration != generation || inputPanel == null || !inputPanel.live()) return;
-                    if (edits.focusResult(from,generation,request,result,token)) {
-                        viewport.reveal(geometry);
-                        renderViewport();
+                    if (edits.focusResult(from,generation,request,result,token) && geometry[3] > 0) {
+                        imeCaret = (geometry[1] + geometry[3]) / 65535f;
+                        fitVideo();
                     }
                 });
             }
