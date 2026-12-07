@@ -43,3 +43,17 @@
 | Android 0.8.1/17 回退 | caa78ff035b26ab1cca7409b48fafe3fb0f1b89010d0d36f2ded800a25784bab |
 
 本地日志及签名包在 build/release-0.8.2。回退 Android 用 0.8.1/17（仅提升旧源码构建号，DEX 与 0.8.1 发布 APK 逐字节相同），Mac 用原 0.8.1 ZIP。实体主屏拔下再切换至 UU 仍需现场复验，沿用预发布标记。
+
+## Aico Cast Mac 0.8.3/18 · 单实例与自动连接重试
+
+2026-12-08 · Mac arm64、X08A 固件 924。Mac 在菜单栏和 USB 初始化前取得每用户的排他锁，第二个实例正常退出，退出或崩溃时由系统关闭锁。登录期间或手动开始自动连接时，首轮 ADB 枚举单次上限为 8 秒，失败按 1、2、4 秒间隔重试，最多四次。菜单停止、锁屏和退出会取消后续重试。ADB 成功返回空列表后进入现有的 USB 等待流程。
+
+- 签名发布包注入 ADB 非零退出、超时、恢复、连续失败和取消，均符合预期。并发启动使用不同的 `TMPDIR` 仍只保留一个实例。field_auto 全量通过，含 30 次合成重进。
+- 本机已从「登录时打开」移除同一路径的显式登录项，保留原 Aqua LaunchAgent。Mac 同签名原位更新至 `~/Applications/Aico Cast.app`，重新加载 LaunchAgent 时 ADB 5037 无监听，首次自动枚举成功，距进程启动约 4 秒。菜单回读录屏与辅助功能均已授权。X08A 实际 USB 会话建立且 SurfaceFlinger 呈现时间戳持续前进。再次直接启动同一二进制，第二进程退出码为 0，原 PID 与 USB 会话持续。测试覆盖重载 LaunchAgent 与 ADB 冷启动，整机重启待复验。
+- Mac 构建使用 `VIBE_MAC_SIGN_IDENTITY`、`VIBE_CAST_BUILD_DIR` 和 `mac/cast/build.sh`。样例 LaunchAgent 的可执行路径按本机安装位置填写。Android 使用原 0.8.2/17 签名 APK，设备回拉与发布件逐字节一致。
+- 本机回退件在 `build/release-0.8.3/pre-install`。卸载运行中的 LaunchAgent 后，取回同签名 Mac 0.8.2/17 并在原路径恢复，再重新加载原 LaunchAgent。
+
+| 发布产物 | SHA-256 |
+| --- | --- |
+| Mac 0.8.3/18 arm64 | c862ffe12b14a9dc925e72cbe6f7af122ecf801e1eb903165e5cbd8fe0a5a677 |
+| Android 0.8.2/17 | a16c5c3c4027a294fb18176cb22b97287d4f7f8492ab41aace55296911bc91dd |

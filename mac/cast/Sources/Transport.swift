@@ -29,7 +29,7 @@ struct ADB {
             .map { ADB(executable: URL(fileURLWithPath: $0)) }
     }
 
-    func run(_ args: [String]) throws -> String {
+    func run(_ args: [String], timeout: TimeInterval = 2) throws -> String {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
@@ -40,7 +40,7 @@ struct ADB {
         let watchdog = DispatchWorkItem {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: watchdog)
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         watchdog.cancel()
@@ -49,8 +49,8 @@ struct ADB {
         return value
     }
 
-    func devices() throws -> [ADBDevice] {
-        try run(["devices", "-l"]).split(separator: "\n").compactMap { line in
+    func devices(timeout: TimeInterval = 2) throws -> [ADBDevice] {
+        try run(["devices", "-l"], timeout: timeout).split(separator: "\n").compactMap { line in
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.count >= 4, fields[1] == "device",
                   fields.contains(where: { $0.hasPrefix("usb:") }),

@@ -1,7 +1,30 @@
 import AppKit
 import ApplicationServices
+import Darwin
 import Foundation
+import OSLog
 import ScreenCaptureKit
+
+private let startupLog = Logger(subsystem: "local.aicodeck.mac.cast", category: "Startup")
+
+private func acquireInstanceLock() -> Int32 {
+    var directory = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &directory, directory.count)
+    guard length > 0, length <= directory.count else {
+        startupLog.error("Cannot resolve the per-user temporary directory")
+        exit(EXIT_FAILURE)
+    }
+    let path = String(cString: directory) + "local.aicodeck.mac.cast.lock"
+    let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK, 0o600)
+    if fd >= 0 { return fd }
+    let reason = errno
+    if reason == EWOULDBLOCK {
+        startupLog.notice("Ignored a duplicate Aico Cast launch")
+        exit(EXIT_SUCCESS)
+    }
+    startupLog.error("Cannot acquire the Aico Cast instance lock (errno \(reason))")
+    exit(EXIT_FAILURE)
+}
 
 private struct SourceOption {
     let source: CastSource
@@ -285,8 +308,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         runChoice {
             let displays = (try? await self.shareable().displays) ?? []
             try Task.checkCancellation()
-            if let source = self.activeMirror(in: displays) { self.startOrSwitch(.screen(source)) }
-            else if self.host == nil { self.begin(nil, autoMirror: true) }
+            if let source = self.activeMirror(in: displays) { self.startOrSwitch(.screen(source), retryADB: true) }
+            else if self.host == nil { self.begin(nil, autoMirror: true, retryADB: true) }
             else { self.returnToMirror(reason: "等待可用的 Mac 桌面…", resumed: "已恢复镜像") }
         }
     }
@@ -678,9 +701,9 @@ final class CastApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startOrSwitch(_ source: CastSource) {
+    private func startOrSwitch(_ source: CastSource, retryADB: Bool = false) {
         if host != nil { install(source) }
-        else { begin(source) }
+        else { begin(source, retryADB: retryADB) }
     }
 
     private func install(_ source: CastSource?, reason: String = "正在切换 Mac 投屏来源…") {
@@ -711,12 +734,37 @@ final class CastApp: NSObject, NSApplicationDelegate {
         begin(nil)
     }
 
-    private func begin(_ source: CastSource?, autoMirror: Bool = false) {
+    private func discoverDevices(_ adb: ADB, retry: Bool) async throws -> [ADBDevice] {
+        let delays = retry ? [1, 2, 4] : []
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                let devices = try await Task.detached { try adb.devices(timeout: retry ? 8 : 2) }.value
+                try Task.checkCancellation()
+                if retry { startupLog.notice("ADB discovery succeeded on attempt \(attempt + 1)") }
+                return devices
+            } catch {
+                try Task.checkCancellation()
+                if retry { startupLog.error("ADB discovery failed on attempt \(attempt + 1)") }
+                guard attempt < delays.count else { throw error }
+                message = "ADB 暂未就绪，等待第 \(attempt + 1)/\(delays.count) 次重试…"
+                rebuild()
+                try await Task.sleep(for: .seconds(delays[attempt]))
+                attempt += 1
+                message = "正在重试 USB 连接…"
+                rebuild()
+            }
+        }
+    }
+
+    private func begin(_ source: CastSource?, autoMirror: Bool = false, retryADB: Bool = false) {
         guard let adb = ADB.locate() else {
             stop("找不到 adb")
             if qaMode != nil { testFailure(CastError("找不到 adb")) }
             return
         }
+        operation?.cancel()
         working = true
         message = "正在检查 USB 连接…"
         rebuild()
@@ -724,7 +772,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
         operationID = id
         operation = Task {
             do {
-                let devices = try await Task.detached { try adb.devices() }.value
+                let devices = try await discoverDevices(adb, retry: retryADB)
                 guard operationID == id else { return }
                 let selected: ADBDevice?
                 if devices.count > 1 {
@@ -736,6 +784,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 } else {
                     selected = devices.first
                 }
+                guard operationID == id, !Task.isCancelled else { return }
                 current = source
                 if let displayID = source?.displayID, displayID != virtualID { lastMirrorDisplayID = displayID }
                 let defaultMode = VideoMode(size: source?.size ?? .zero, quality: quality)
@@ -821,7 +870,7 @@ final class CastApp: NSObject, NSApplicationDelegate {
                     }
                 }
             } catch {
-                guard operationID == id else { return }
+                guard operationID == id, !Task.isCancelled else { return }
                 if qaMode != nil { testFailure(error) }
                 else { stop(error.localizedDescription) }
             }
@@ -1126,6 +1175,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
 }
 
 MainActor.assumeIsolated {
+    let instanceLock = acquireInstanceLock()
+    defer { close(instanceLock) }
     let app = NSApplication.shared
     let delegate = CastApp()
     app.delegate = delegate
