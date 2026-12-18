@@ -57,3 +57,16 @@
 | --- | --- |
 | Mac 0.8.3/18 arm64 | c862ffe12b14a9dc925e72cbe6f7af122ecf801e1eb903165e5cbd8fe0a5a677 |
 | Android 0.8.2/17 | a16c5c3c4027a294fb18176cb22b97287d4f7f8492ab41aace55296911bc91dd |
+
+## Aico Cast Mac 0.8.4/19 · 整机重启自动连接
+
+2026-12-18 · Mac arm64、X08A Android 9 固件 924。签名候选沿用 local.aicodeck.mac.cast 和原指定签名要求，在 ~/Applications/Aico Cast.app 通过整机重启验收。重启时刻为 Fri Dec 18 22:24:44 2026，用户 LaunchAgent 自动拉起应用。22:25:06 开始等待密钥卷，22:25:27 首次枚举识别到 1 台已授权 Pro 8。读到已建立的会话后才调用 ADB 采样，设备 USB reverse 存在，SurfaceFlinger 呈现时间戳实际推进。同机离线回归覆盖密钥未就绪、未授权提示、定向重试和 30 次合成重进。
+
+自动连接等待 ADB 密钥可读。ADB 枚举会单独显示 USB 调试待授权。对以前识别到的 Pro 8 最多主动定向重连三次，之后继续检查设备是否完成授权。冷态枚举使用 8 秒命令超时。Android 兼容包为原 0.8.2/17（local.aicodeck.pro8.cast），设备回拉与发布 APK 一致。
+
+Mac 构建入口为 mac/cast/build.sh，同签名构建设置 VIBE_MAC_SIGN_IDENTITY。本机 0.8.3/18 回退包和原 LaunchAgent 归档于 build/release-0.8.4/pre-install。执行回退时先卸载运行中的 LaunchAgent，在原路径恢复旧包后重新加载。
+
+| 发布产物 | SHA-256 |
+| --- | --- |
+| Mac 0.8.4/19 arm64 | fc68d919e2799d94917eca27babf683ba90ef31fe9f5a369c94bc45d6fe6bc41 |
+| Android 0.8.2/17 | a16c5c3c4027a294fb18176cb22b97287d4f7f8492ab41aace55296911bc91dd |

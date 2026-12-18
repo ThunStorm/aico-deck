@@ -734,15 +734,30 @@ final class CastApp: NSObject, NSApplicationDelegate {
         begin(nil)
     }
 
-    private func discoverDevices(_ adb: ADB, retry: Bool) async throws -> [ADBDevice] {
+    private func discoverDevices(_ adb: ADB, retry: Bool) async throws -> ADBDeviceList {
         let delays = retry ? [1, 2, 4] : []
         var attempt = 0
         while true {
             try Task.checkCancellation()
             do {
-                let devices = try await Task.detached { try adb.devices(timeout: retry ? 8 : 2) }.value
+                let devices = try await Task.detached {
+                    try Task.checkCancellation()
+                    guard adb.canStartServer() else { return nil as ADBDeviceList? }
+                    return try adb.devices()
+                }.value
                 try Task.checkCancellation()
-                if retry { startupLog.notice("ADB discovery succeeded on attempt \(attempt + 1)") }
+                guard let devices else {
+                    if message != ADB.waitingForKeys {
+                        startupLog.notice("Waiting for the ADB key volume")
+                        message = ADB.waitingForKeys
+                        rebuild()
+                    }
+                    try await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                if retry {
+                    startupLog.notice("ADB discovery on attempt \(attempt + 1): \(devices.authorized.count) authorized Pro 8, \(devices.unauthorizedUSB.count) unauthorized USB")
+                }
                 return devices
             } catch {
                 try Task.checkCancellation()
@@ -772,7 +787,8 @@ final class CastApp: NSObject, NSApplicationDelegate {
         operationID = id
         operation = Task {
             do {
-                let devices = try await discoverDevices(adb, retry: retryADB)
+                let discovery = try await discoverDevices(adb, retry: retryADB)
+                let devices = discovery.authorized
                 guard operationID == id else { return }
                 let selected: ADBDevice?
                 if devices.count > 1 {
@@ -858,7 +874,10 @@ final class CastApp: NSObject, NSApplicationDelegate {
                 try host.start()
                 working = false
                 if autoMirror { returnToMirror(reason: "等待可用的 Mac 桌面…", resumed: "已恢复镜像") }
-                else { message = source == nil ? "在 Pro 8 打开 Mac 应用直达" : "Aico Cast已就绪，等待 Pro 8" }
+                else {
+                    message = discovery.unauthorizedStatus
+                        ?? (source == nil ? "在 Pro 8 打开 Mac 应用直达" : "Aico Cast已就绪，等待 Pro 8")
+                }
                 rebuild()
                 if qaMode != nil {
                     print("TEST_READY")

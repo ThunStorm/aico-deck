@@ -1,5 +1,15 @@
 # 当前交接 · Pro 8 Launcher 与独立音乐
 
+## 2026-12-18 · Aico Cast Mac 0.8.4/19
+
+Mac 会先等现有 ADB 密钥可读。已识别的 Pro 8 进入 USB 待授权时，菜单提示确认授权并定向重试，轮询会继续等待授权，ADB 冷启动单次枚举最多 8 秒。已在本机整机重启（Fri Dec 18 22:24:44 2026）后验证 LaunchAgent 自动启动、X08A 924 USB 自动连接以及 SurfaceFlinger 持续呈现。Mac 已在日常路径 ~/Applications/Aico Cast.app 通过验收。Android 兼容包为原签名 0.8.2/17。[验收与回退](acceptance/aico-cast-0.8.1.md#aico-cast-mac-08419--整机重启自动连接)
+
+## 2026-12-18 · 整机重启后 Cast 连接排查
+
+本机 Mac 0.8.3/18 由 LaunchAgent 单实例启动。21:55:33 ADB 37.0.1 已枚举 USB 上的 X08A，但读取 `~/.android/adbkey` 被拒，设备一直是 `unauthorized`。同一 AppPorts Android 数据卷先挂在 `/Volumes`，21:55:50 才重挂到 `~/.android`。ADB 命令返回成功时仍可能没有已授权设备，Mac 将这类设备过滤后显示「等待 Pro 8 通过 USB 接入」，Pro 8 手动重连也无法建立尚未就绪的 ADB reverse。
+
+仅重启 ADB 会被正在轮询的旧进程用 2 秒命令超时再次打断，日志出现 `Broken pipe`。挂载稳定后重新加载原 LaunchAgent，ADB 首轮冷启动成功，X08A 固件 924、Android 0.8.2/17 恢复自动连接，USB reverse 存在且 SurfaceFlinger 呈现时间戳持续增长。此次恢复属于现场处理，登录时依赖挂载就绪的问题待修。
+
 ## 2026-12-08 · Aico Cast Mac 0.8.3/18
 
 本机日常入口为 `~/Applications/Aico Cast.app`，用户级 Aqua LaunchAgent 保留，已移除指向同一包的「登录时打开」项。Mac 0.8.3/18 在启动前加每用户单实例锁，自动连接的 ADB 首查每次最多 8 秒，失败后按 1、2、4 秒间隔重试。已原位更新，ADB 服务从冷态由 LaunchAgent 拉起后自动连接 X08A 924，SurfaceFlinger 回读持续呈现。Android 在装 0.8.2/17 与发布 APK 逐字节一致。[验收、发布包与回退](acceptance/aico-cast-0.8.1.md#aico-cast-mac-08318--单实例与自动连接重试)

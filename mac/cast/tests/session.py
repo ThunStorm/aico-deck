@@ -79,8 +79,10 @@ for index in 0..<300 { diagnostics.record("fixture_seed", ["index": index]) }
 let mode = VideoMode(size: CGSize(width: 1280, height: 800), low: false)
 var host: CastHost!
 var stream: CastStream?
-host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb")), device: nil,
-    source: .pattern, mode: mode, allowControl: false, update: { _ in }, failed: { _, _ in },
+host = CastHost(adb: ADB(executable: directory.appendingPathComponent("adb"), keyDirectory: directory), device: nil,
+    source: .pattern, mode: mode, allowControl: false, update: { status in
+        try? status.write(to: directory.appendingPathComponent("status"), atomically: true, encoding: .utf8)
+    }, failed: { _, _ in },
     peerChanged: { generation, source, mode in
         DispatchQueue.main.async {
             stream?.stop()
@@ -116,9 +118,13 @@ RunLoop.main.run()
 
 def fake_adb(root, args):
     if args == ["devices", "-l"]:
+        (root / "discovery").touch()
         for device in (root / "devices").read_text().split():
-            serial, transport = device.split(":")
-            print(f"{serial} device usb:fixture model:X08A device:mi_x08a transport_id:{transport}")
+            serial, transport, *state = device.split(":")
+            if state:
+                print(f"{serial} {state[0]} usb:fixture transport_id:{transport}")
+            else:
+                print(f"{serial} device usb:fixture model:X08A device:mi_x08a transport_id:{transport}")
         return
     cmd = args[2:]
     mapping = root / "mapping"
@@ -131,6 +137,9 @@ def fake_adb(root, args):
         mapping.write_text(cmd[-1])
     elif cmd[:2] == ["reverse", "--remove"]:
         mapping.unlink(missing_ok=True)
+    elif cmd == ["reconnect"]:
+        with (root / "reconnect").open("a") as output:
+            output.write(args[1] + "\n")
     elif cmd[:3] in (["shell", "am", "start"], ["shell", "am", "broadcast"]):
         token = cmd[cmd.index("token") + 1]
         kind = "start" if cmd[2] == "start" else "grant"
@@ -198,7 +207,8 @@ def run(root):
     fake.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
                     f"{shlex.quote(__file__)} fake {shlex.quote(str(root))} \"$@\"\n")
     fake.chmod(0o700)
-    (root / "devices").write_text("fixture:1 extra:2")
+    (root / "devices").write_text("extra:2:unauthorized")
+    (root / "adbkey").touch()
     bridge = sources.parent / "Bridge"
     pty_object = root / "CastPTY.o"
     subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-c",
@@ -210,6 +220,12 @@ def run(root):
                     "-o", str(root / "host")], check=True)
     host = subprocess.Popen([str(root / "host"), str(root)])
     try:
+        poll(lambda: "等待 ADB 密钥" in (root / "status").read_text())
+        assert not (root / "discovery").exists(), "ADB must wait for the key"
+        (root / "adbkey").write_text("fixture")
+        poll(lambda: "USB 调试待授权" in (root / "status").read_text())
+        assert not (root / "reconnect").exists() and not (root / "mapping").exists()
+        (root / "devices").write_text("fixture:1 extra:2")
         time.sleep(1.6)
         assert not (root / "start").exists(), "ambiguous USB devices must not auto-start"
         (root / "mapping").write_text("tcp:9")
@@ -567,6 +583,14 @@ def run(root):
         assert all(value not in exported for value in (root / "grant").read_text().splitlines())
         print(f"30 synthetic reentries; hello to first frame {min(timings):.3f}–{max(timings):.3f}s")
         print(f"Synthetic STOP to socket close {min(stops):.3f}–{max(stops):.3f}s")
+        (root / "devices").write_text("fixture:3:unauthorized unrelated:4:unauthorized")
+        poll(lambda: "USB 调试待授权" in (root / "status").read_text())
+        assert poll(lambda: (root / "reconnect").read_text()).splitlines() == ["3"]
+        (root / "mapping").unlink()
+        (root / "devices").write_text("fixture:5")
+        poll(lambda: (root / "mapping").read_text())
+        reopen()
+        print("Passed ADB key readiness, unauthorized status and targeted USB recovery")
         print("Passed version/capability, token, frame bounds, USB ownership, generation, stop, watch/quality, virtual input, Phase 4 actions, diagnostics and Phase 5 control isolation and Phase 6 PTY checks")
     finally:
         host.terminate()

@@ -13,8 +13,21 @@ struct ADBDevice: Equatable {
     let transport: String
 }
 
+struct ADBDeviceList {
+    var authorized: [ADBDevice] = []
+    var unauthorizedUSB: [String: String] = [:]
+
+    var unauthorizedStatus: String? {
+        unauthorizedUSB.isEmpty ? nil : "USB 调试待授权，请在 Pro 8 上允许此 Mac"
+    }
+}
+
 struct ADB {
     var executable: URL
+    var keyDirectory: URL? = nil
+    private static let externalKeyDirectory = "cast.adb-external-key-directory"
+    static let discoveryTimeout: TimeInterval = 8
+    static let waitingForKeys = "正在等待 ADB 密钥所在卷就绪…"
 
     static func locate() -> ADB? {
         let env = ProcessInfo.processInfo.environment
@@ -25,8 +38,30 @@ struct ADB {
             .map { $0 + "/platform-tools/adb" }
         let path = (env["PATH"] ?? "").split(separator: ":").map { String($0) + "/adb" }
         let candidates: [String] = [env["VIBE_ADB"]].compactMap { $0 } + sdk + defaults + path
+        let home = env["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let keyDirectory = URL(fileURLWithPath: home).appendingPathComponent(".android")
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-            .map { ADB(executable: URL(fileURLWithPath: $0)) }
+            .map { ADB(executable: URL(fileURLWithPath: $0), keyDirectory: keyDirectory) }
+    }
+
+    func canStartServer() -> Bool {
+        guard let keyDirectory else { return true }
+        let key = keyDirectory.appendingPathComponent("adbkey")
+        let fd = open(key.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        if fd >= 0 {
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return false }
+            if UserDefaults.standard.string(forKey: Self.externalKeyDirectory) != keyDirectory.path,
+               (try? key.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal) == false {
+                UserDefaults.standard.set(keyDirectory.path, forKey: Self.externalKeyDirectory)
+            }
+            return true
+        }
+        // An ordinary first run still allows ADB to create a key after the login mounts settle.
+        // A known external key directory must reappear before ADB can use it.
+        return errno == ENOENT && ProcessInfo.processInfo.systemUptime >= 60
+            && UserDefaults.standard.string(forKey: Self.externalKeyDirectory) != keyDirectory.path
     }
 
     func run(_ args: [String], timeout: TimeInterval = 2) throws -> String {
@@ -49,17 +84,20 @@ struct ADB {
         return value
     }
 
-    func devices(timeout: TimeInterval = 2) throws -> [ADBDevice] {
-        try run(["devices", "-l"], timeout: timeout).split(separator: "\n").compactMap { line in
+    func devices(timeout: TimeInterval = ADB.discoveryTimeout) throws -> ADBDeviceList {
+        var result = ADBDeviceList()
+        for line in try run(["devices", "-l"], timeout: timeout).split(separator: "\n") {
             let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count >= 4, fields[1] == "device",
+            guard fields.count >= 4,
                   fields.contains(where: { $0.hasPrefix("usb:") }),
-                  fields.contains("device:mi_x08a"),
-                  let transport = fields.first(where: { $0.hasPrefix("transport_id:") }) else { return nil }
+                  let id = fields.first(where: { $0.hasPrefix("transport_id:") })?.dropFirst(13) else { continue }
+            let serial = String(fields[0])
+            if fields[1] == "unauthorized" { result.unauthorizedUSB[serial] = String(id) }
+            guard fields[1] == "device", fields.contains("device:mi_x08a") else { continue }
             let model = fields.first(where: { $0.hasPrefix("model:") })?.dropFirst(6) ?? "X08A"
-            return ADBDevice(serial: String(fields[0]), model: String(model),
-                             transport: String(transport.dropFirst(13)))
+            result.authorized.append(ADBDevice(serial: serial, model: String(model), transport: String(id)))
         }
+        return result
     }
 
     func reverse(_ device: ADBDevice, _ args: [String]) throws -> String {
@@ -101,12 +139,15 @@ final class CastHost: @unchecked Sendable {
     private var selectedSerial: String?
     private let persistentUSB = Bundle.main.bundleIdentifier == "local.aicodeck.mac.cast"
     private let usbOwnerKey = "cast.reverse-owner.v1"
+    private static let lastUSBSerialKey = "cast.last-authorized-usb-serial"
     private var source: CastSource?
     private var mode: VideoMode
     private var token = ""
     private var tokenDeadline: TimeInterval = 0
     private var launchedDevice: ADBDevice?
     private var nextLaunch: TimeInterval = 0
+    private var authorizationRetries = 0
+    private var nextAuthorizationRetry: TimeInterval = 0
     private var nextGrant: TimeInterval = 0
     private var listener: NWListener?
     private var usbTimer: DispatchSourceTimer?
@@ -230,23 +271,37 @@ final class CastHost: @unchecked Sendable {
     }
 
     private func checkUSB(target: String) {
+        guard adb.canStartServer() else {
+            report(ADB.waitingForKeys)
+            return
+        }
         do {
-            let devices = try adb.devices()
+            let discovery = try adb.devices()
+            let devices = discovery.authorized
             let device = selectedSerial.flatMap { serial in devices.first { $0.serial == serial } }
                 ?? (selectedSerial == nil && devices.count == 1 ? devices.first : nil)
             guard let device else {
                 if ownedDevice != nil { detachUSB() }
                 if selectedSerial == nil && devices.count > 1 {
                     report("连接了多个 Pro 8，请在 Mac 停止后选择设备")
+                } else if let status = discovery.unauthorizedStatus {
+                    report(status)
+                    retryAuthorization(discovery)
                 } else {
                     report("等待 Pro 8 通过 USB 接入")
                 }
                 return
             }
+            authorizationRetries = 0
+            nextAuthorizationRetry = 0
             if let ownedDevice, ownedDevice != device { detachUSB() }
             selectedSerial = device.serial
+            if persistentUSB, UserDefaults.standard.string(forKey: Self.lastUSBSerialKey) != device.serial {
+                UserDefaults.standard.set(device.serial, forKey: Self.lastUSBSerialKey)
+            }
             var existing = try adb.mappedTarget(device)
-            if let mapped = existing, mapped != target || ownedDevice?.serial != device.serial {
+            let ownsCurrentTarget = ownedDevice?.serial == device.serial || (persistentUSB && recordedUSB(device, target))
+            if let mapped = existing, mapped != target || !ownsCurrentTarget {
                 guard persistentUSB, recordedUSB(device, mapped), refusedLoopback(mapped),
                       try adb.mappedTarget(device) == mapped else {
                     report("Pro 8 的投屏端口正被其他会话使用")
@@ -278,6 +333,17 @@ final class CastHost: @unchecked Sendable {
         } catch {
             report("ADB · " + error.localizedDescription)
         }
+    }
+
+    private func retryAuthorization(_ discovery: ADBDeviceList) {
+        let previous = persistentUSB ? UserDefaults.standard.string(forKey: Self.lastUSBSerialKey) : nil
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let serial = selectedSerial ?? previous, let transport = discovery.unauthorizedUSB[serial],
+              authorizationRetries < 3, now >= nextAuthorizationRetry else { return }
+        authorizationRetries += 1
+        nextAuthorizationRetry = now + 5 * Double(authorizationRetries)
+        diagnostics.record("adb_authorization_retry", ["attempt": authorizationRetries])
+        _ = try? adb.run(["-t", transport, "reconnect"])
     }
 
     private func recordedUSB(_ device: ADBDevice, _ target: String) -> Bool {
@@ -362,7 +428,7 @@ final class CastHost: @unchecked Sendable {
         usbQueue.sync {
             usbTimer?.cancel()
             usbTimer = nil
-            if let device = ownedDevice, let port = muxPort,
+            if let device = ownedDevice, let port = muxPort, adb.canStartServer(),
                (try? adb.mappedTarget(device)) == port {
                 if (try? adb.reverse(device, ["--remove", devicePort])) != nil,
                    persistentUSB, recordedUSB(device,port) {
